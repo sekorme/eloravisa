@@ -26,9 +26,11 @@ export default function App() {
     const videoRef = useRef<HTMLVideoElement>(null);
     const transcriptBoxRef = useRef<HTMLDivElement>(null);
     const [isCameraVisible, setIsCameraVisible] = useState(true);
+    // True while the video element is actually showing camera frames.
+    const [hasSelfVideo, setHasSelfVideo] = useState(false);
     const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
     const meterRef = useRef<HTMLDivElement>(null);
-    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking } = useLiveAPI();
+    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking, getOfficerSpeech } = useLiveAPI();
     const deviceCheck = useDeviceCheck(videoRef, meterRef);
     // Queue number, the after-interview slip, and the optional room sound.
     const [ticket, setTicket] = useState("");
@@ -173,6 +175,9 @@ export default function App() {
     };
 
     const phase: "waiting" | "live" | "result" = status !== "disconnected" ? "live" : result ? "result" : "waiting";
+    // During the interview the applicant's camera fills the stage and the officer
+    // sits in the corner, unless the self view is hidden or there is no camera.
+    const selfViewFull = phase === "live" && hasSelfVideo && isCameraVisible;
     const consulate = selectedCountry?.consulateName ?? "Consulate";
 
     // Save on the connected → disconnected transition rather than in
@@ -255,22 +260,25 @@ export default function App() {
                         <div className="lp-grid-dots pointer-events-none absolute inset-0 opacity-[0.12]" aria-hidden="true" />
 
                         {phase === "live" && (
-                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} />
+                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} getSpeech={getOfficerSpeech} compact={selfViewFull} />
                         )}
 
                         {/* One video element throughout: the waiting-room preview fills the
-                            stage, then it becomes the self view during the interview. The
+                            stage, and during the interview the self view fills it too, with
+                            the officer in the corner (officer full-stage if it is hidden). The
                             hook captures the frames it sends from this element; CSS
                             mirroring doesn't affect them. */}
                         <video
                             ref={videoRef}
                             className={
                                 phase === "live"
-                                    ? `absolute bottom-20 right-4 z-20 aspect-video w-32 -scale-x-100 rounded-xl border border-white/20 object-cover shadow-lg transition-opacity duration-500 sm:w-44 ${isCameraVisible ? 'opacity-100' : 'opacity-0'}`
+                                    ? `absolute inset-0 z-10 h-full w-full -scale-x-100 object-cover transition-opacity duration-500 ${selfViewFull ? 'opacity-100' : 'pointer-events-none opacity-0'}`
                                     : `absolute inset-0 h-full w-full -scale-x-100 object-cover transition-opacity duration-700 ${phase === "waiting" && deviceCheck.camera === "ok" ? 'opacity-100' : 'opacity-0'}`
                             }
                             muted
                             playsInline
+                            onPlaying={() => setHasSelfVideo(true)}
+                            onEmptied={() => setHasSelfVideo(false)}
                         />
                         {phase === "waiting" && deviceCheck.camera === "ok" && (
                             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-lp-navy/80 via-transparent to-lp-navy/40" aria-hidden="true" />

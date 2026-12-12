@@ -1,5 +1,6 @@
 "use client";
 
+import { measureSpeech } from "@/lib/officerSpeech";
 import {useState, useRef, useCallback, useEffect} from "react";
 import { GoogleGenAI, LiveServerMessage, Modality, Type, type FunctionDeclaration, type LiveServerToolCall, type Session } from "@google/genai";
 import { Country } from "@/components/countries";
@@ -73,6 +74,11 @@ export function useLiveAPI() {
     const [officerSpeaking, setOfficerSpeaking] = useState(false);
 
     const audioCtxRef = useRef<AudioContext | null>(null);
+    // Officer audio passes through this on its way to the speakers, so the
+    // officer window can follow the rhythm of the voice.
+    const officerAnalyserRef = useRef<AnalyserNode | null>(null);
+    const spectrumRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+    const levelBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
     const nextStartTimeRef = useRef<number>(0);
     const streamRef = useRef<MediaStream | null>(null);
     const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -168,6 +174,13 @@ export function useLiveAPI() {
             // 1. Setup Audio Context
             audioCtxRef.current = new AudioContext({ sampleRate: 24000 });
             nextStartTimeRef.current = 0;
+            const analyser = audioCtxRef.current.createAnalyser();
+            analyser.fftSize = 512;
+            analyser.smoothingTimeConstant = 0.15;
+            spectrumRef.current = new Float32Array(analyser.frequencyBinCount);
+            analyser.connect(audioCtxRef.current.destination);
+            officerAnalyserRef.current = analyser;
+            levelBufRef.current = new Float32Array(analyser.fftSize);
 
             // 2. Setup Media Devices (Audio & Video)
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -271,7 +284,7 @@ export function useLiveAPI() {
                             const audioPart = parts.find(p => p.inlineData?.mimeType?.startsWith('audio'));
                             if (audioPart?.inlineData?.data && audioCtxRef.current) {
                                 lastAudioAtRef.current = Date.now();
-                                playAudioChunk(audioCtxRef.current, audioPart.inlineData.data, nextStartTimeRef, audioSourcesRef);
+                                playAudioChunk(audioCtxRef.current, audioPart.inlineData.data, nextStartTimeRef, audioSourcesRef, officerAnalyserRef.current);
                             }
                         }
                         if (message.serverContent?.interrupted) {
@@ -423,12 +436,12 @@ export function useLiveAPI() {
             let wasSpeaking = false;
             speakingIntervalRef.current = window.setInterval(() => {
                 const ctx = audioCtxRef.current;
-                const speaking = !!ctx && nextStartTimeRef.current > ctx.currentTime + 0.05;
+                const speaking = !!ctx && nextStartTimeRef.current > ctx.currentTime;
                 if (speaking !== wasSpeaking) {
                     wasSpeaking = speaking;
                     setOfficerSpeaking(speaking);
                 }
-            }, 150);
+            }, 25);
 
             // Audio setup
             const sampleRate = audioCtxRef.current.sampleRate;
@@ -543,6 +556,7 @@ export function useLiveAPI() {
             audioCtxRef.current.close().catch(() => {});
             audioCtxRef.current = null;
         }
+        officerAnalyserRef.current = null;
         if (videoIntervalRef.current) {
             window.clearInterval(videoIntervalRef.current);
             videoIntervalRef.current = null;
@@ -552,6 +566,16 @@ export function useLiveAPI() {
             speakingIntervalRef.current = null;
         }
         setOfficerSpeaking(false);
+    }, []);
+
+    const getOfficerSpeech = useCallback(() => {
+        const analyser = officerAnalyserRef.current;
+        const samples = levelBufRef.current;
+        const spectrum = spectrumRef.current;
+        if (!analyser || !samples || !spectrum) return { rms: 0, hiss: 0, brightness: 0 };
+        analyser.getFloatTimeDomainData(samples);
+        analyser.getFloatFrequencyData(spectrum);
+        return measureSpeech(samples, spectrum, analyser.context.sampleRate / analyser.fftSize);
     }, []);
 
     return {
@@ -565,6 +589,7 @@ export function useLiveAPI() {
         getSessionRecord,
         officer,
         officerSpeaking,
+        getOfficerSpeech,
         userData,
         currentUser,
         destination,
@@ -599,7 +624,8 @@ function playAudioChunk(
     audioCtx: AudioContext,
     base64Audio: string,
     nextStartTimeRef: React.MutableRefObject<number>,
-    audioSourcesRef: React.MutableRefObject<AudioBufferSourceNode[]>
+    audioSourcesRef: React.MutableRefObject<AudioBufferSourceNode[]>,
+    output: AudioNode | null
 ) {
     const binaryString = atob(base64Audio);
     const len = binaryString.length;
@@ -619,7 +645,7 @@ function playAudioChunk(
 
     const source = audioCtx.createBufferSource();
     source.buffer = audioBuffer;
-    source.connect(audioCtx.destination);
+    source.connect(output ?? audioCtx.destination);
 
     // Track the source so we can stop it if interrupted
     audioSourcesRef.current.push(source);
