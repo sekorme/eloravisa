@@ -279,3 +279,14 @@ describe("finances from statement checks (v3)", () => {
   })
 })
 
+describe("staleness across statements", () => {
+  it("uses the newest upload among all statements", () => {
+    const fa = { coverage: "covered", analysedAt: Date.parse("2026-11-20T00:00:00Z") }
+    const older = { uploadedAt: "2026-11-01T00:00:00.000Z" }
+    const newer = { uploadedAt: "2026-11-25T00:00:00.000Z" }
+    expect(profileFacts({ financialAnalysis: fa, documents: { financialStatement: older } }).finances?.statementUploadedAt).toBe(Date.parse(older.uploadedAt))
+    expect(profileFacts({ financialAnalysis: fa, documents: { financialStatement: older, financialStatement3: newer } }).finances?.statementUploadedAt).toBe(Date.parse(newer.uploadedAt))
+    expect(profileFacts({ financialAnalysis: fa, documents: {} }).finances?.statementUploadedAt).toBeNull()
+  })
+})
+

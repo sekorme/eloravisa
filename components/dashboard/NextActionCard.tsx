@@ -13,10 +13,10 @@ import { dashCard, dashCardSubtitle, dashCardTitle } from "./dashboardStyles"
 
 export function NextActionCard() {
   const { userData, loading } = useDashboardData()
-  const [reviewDoc, setReviewDoc] = useState<{ key: string, url: string, label: string, type: string } | null>(null)
+  const [reviewDoc, setReviewDoc] = useState<{ key: string, label: string } | null>(null)
 
   const requiredDocuments = getRequiredDocuments(userData?.onboarding?.visaType);
-  const uploadedDocs: Record<string, any> = userData?.documents || {}
+  const uploadedDocs: Record<string, { url?: string; type?: string } | undefined> = userData?.documents || {}
 
   const nextPendingDoc = requiredDocuments.find(doc => !uploadedDocs[doc.key])
 
@@ -52,10 +52,6 @@ export function NextActionCard() {
         {requiredDocuments.map((doc) => {
           const docData = uploadedDocs[doc.key]
           const isUploaded = !!docData
-          
-          // Handle legacy string URLs vs new object structure
-          const docUrl = typeof docData === 'string' ? docData : docData?.url
-          const docType = typeof docData === 'string' ? 'application/pdf' : (docData?.type || 'application/pdf')
 
           return (
             <div key={doc.key} className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 text-sm transition-colors hover:bg-lp-card-2">
@@ -75,7 +71,7 @@ export function NextActionCard() {
                   variant="ghost" 
                   size="sm" 
                   className="h-7 shrink-0 rounded-full bg-lp-sky px-3 text-xs font-semibold text-lp-azure hover:bg-lp-azure hover:text-white"
-                  onClick={() => setReviewDoc({ key: doc.key, url: docUrl, label: doc.label, type: docType })}
+                  onClick={() => setReviewDoc({ key: doc.key, label: doc.label })}
                 >
                   <Sparkles className="mr-1 h-3 w-3" /> Review
                 </Button>
@@ -89,10 +85,8 @@ export function NextActionCard() {
         <DocumentReviewModal 
           isOpen={!!reviewDoc}
           onClose={() => setReviewDoc(null)}
-          documentUrl={reviewDoc.url}
           documentType={reviewDoc.key}
           documentLabel={reviewDoc.label}
-          mimeType={reviewDoc.type}
         />
       )}
     </div>

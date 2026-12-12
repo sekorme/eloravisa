@@ -10,11 +10,10 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Loader2, AlertTriangle, CheckCircle, XCircle, FileText, AlertOctagon } from "lucide-react"
-import { analyzeDocument } from "@/action/ai"
-import { doc, setDoc } from "firebase/firestore"
+import { analyzeDocument, type DocumentReview } from "@/action/ai"
+import { doc } from "firebase/firestore"
 import { db, auth } from "@/firebase/client"
 import { Progress } from "@/components/ui/progress"
-import { getCurrentUserDetails } from "@/action/user"
 import { toast } from "sonner"
 import { TOKEN_COSTS } from "@/lib/subscriptions"
 import { getDoc } from "firebase/firestore"
@@ -22,15 +21,14 @@ import { getDoc } from "firebase/firestore"
 interface DocumentReviewModalProps {
     isOpen: boolean
     onClose: () => void
-    documentUrl: string
+    /** Key in users/{uid}.documents; the server looks up the file itself. */
     documentType: string
     documentLabel: string
-    mimeType: string
 }
 
-export function DocumentReviewModal({ isOpen, onClose, documentUrl, documentType, documentLabel, mimeType }: DocumentReviewModalProps) {
+export function DocumentReviewModal({ isOpen, onClose, documentType, documentLabel }: DocumentReviewModalProps) {
     const [loading, setLoading] = useState(false)
-    const [result, setResult] = useState<any>(null)
+    const [result, setResult] = useState<DocumentReview | null>(null)
     const [error, setError] = useState<string | null>(null)
 
     const handleAnalyze = async () => {
@@ -56,33 +54,18 @@ export function DocumentReviewModal({ isOpen, onClose, documentUrl, documentType
                 return;
             }
 
-            // Fetch user data first
-            const userData = await getCurrentUserDetails()
-            if (!userData) {
-                const message = "Could not retrieve user profile for analysis."
-                setError(message)
-                toast.error(message)
-                setLoading(false)
-                return
-            }
-
             const idToken = await auth.currentUser?.getIdToken()
             if (!idToken) {
                 setError("Please sign in again to analyze documents.")
                 setLoading(false)
                 return
             }
-            const response = await analyzeDocument(idToken, documentUrl, documentLabel, userData, mimeType)
-            
+            // The server reads the file, scores it and saves the review
+            // (users/{uid}/reviews/{documentType}); clients can't write reviews.
+            const response = await analyzeDocument(idToken, documentType)
+
             if (response.success) {
                 setResult(response.data)
-                // Save to Firestore
-                if (auth.currentUser) {
-                    await setDoc(doc(db, "users", auth.currentUser.uid, "reviews", documentType), {
-                        ...response.data,
-                        createdAt: new Date().toISOString()
-                    })
-                }
                 toast.success("Document analysis complete")
             } else {
                 const message = response.error || "Failed to analyze document"

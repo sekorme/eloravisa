@@ -232,12 +232,24 @@ export const getRequiredDocuments = (visaType?: string) => {
 const ALL_DOCUMENTS = [...BASE_DOCUMENTS, ...WORK_DOCUMENTS, ...STUDY_DOCUMENTS, ...VISIT_DOCUMENTS, ...FAMILY_DOCUMENTS];
 
 /**
+ * Optional extra bank statements (another account, or a sponsor's), added
+ * on the finances page and checked together with financialStatement.
+ * Not on any required list, so they don't change the documents part of the
+ * readiness score.
+ */
+export const EXTRA_STATEMENTS = [
+  { key: "financialStatement2", title: "Second bank statement" },
+  { key: "financialStatement3", title: "Third bank statement" },
+] as const;
+export const STATEMENT_KEYS = ["financialStatement", ...EXTRA_STATEMENTS.map((s) => s.key)] as const;
+
+/**
  * Display title for any document key, including ones from another visa type
  * (left over if the user changed visa type). Never shows a raw key like
  * "admissionLetter".
  */
 export const documentTitle = (key: string): string => {
-  const known = ALL_DOCUMENTS.find((d) => d.key === key);
+  const known = ALL_DOCUMENTS.find((d) => d.key === key) ?? EXTRA_STATEMENTS.find((d) => d.key === key);
   if (known) return known.title;
   const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);

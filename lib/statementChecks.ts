@@ -208,3 +208,40 @@ function readabilityCheck(f: StatementFacts): StatementCheck {
 export function checkStatement(f: StatementFacts, c: CheckContext): StatementCheck[] {
   return [fundsCheck(f, c), historyCheck(f, c), recencyCheck(f, c), holderCheck(f, c), stabilityCheck(f, c), readabilityCheck(f)]
 }
+
+/** One statement's checks, labelled for display ("Second bank statement"). */
+export interface CheckedStatement {
+  label: string
+  checks: StatementCheck[]
+}
+
+const SEVERITY: CheckStatus[] = ["fail", "warn", "unknown", "pass"]
+
+/**
+ * One checklist for several statements. Funds and stability come from the
+ * statements together (balances summed after conversion); history, recency,
+ * holder and readability are per statement, so each row shows the worst one
+ * and names the statements that need attention.
+ */
+export function combineChecks(statements: CheckedStatement[], together: { funds: StatementCheck; stability: StatementCheck }): StatementCheck[] {
+  const order: CheckId[] = ["funds", "history", "recency", "holder", "stability", "readability"]
+  if (statements.length === 1) {
+    const own = new Map(statements[0].checks.map((c) => [c.id, c]))
+    return order.map((id) => (id === "funds" || id === "stability" ? together[id] : own.get(id)!))
+  }
+  return order.map((id) => {
+    if (id === "funds" || id === "stability") return together[id]
+    const rows = statements.map((s) => ({ label: s.label, check: s.checks.find((c) => c.id === id)! }))
+    const worst = rows.reduce((a, b) => (SEVERITY.indexOf(b.check.status) < SEVERITY.indexOf(a.check.status) ? b : a))
+    const needing = rows.filter((r) => r.check.status !== "pass")
+    return {
+      id,
+      status: worst.check.status,
+      title: worst.check.title,
+      detail: needing.length
+        ? needing.map((r) => `${r.label}: ${r.check.detail}`).join(" ")
+        : `All ${statements.length} statements pass.`,
+      ...(worst.check.fix ? { fix: worst.check.fix } : {}),
+    }
+  })
+}

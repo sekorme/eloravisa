@@ -43,7 +43,7 @@ export interface FinanceFacts {
   flags: { kind: string; severity: "high" | "medium" | "low"; detail: string }[]
   sponsored: boolean
   analysedAt: number
-  /** When the statement on file was uploaded; after analysedAt means the check is out of date. */
+  /** Newest upload among the statements on file; after analysedAt means the check is out of date. */
   statementUploadedAt: number | null
   /** Per-rule results (lib/statementChecks.ts); absent on funds checks run before they existed. */
   checks?: { id: string; status: "pass" | "warn" | "fail" | "unknown"; title: string; detail: string; fix?: { label: string; href: string } }[]
@@ -408,7 +408,11 @@ export function profileFacts(profile: Record<string, unknown> | null | undefined
   const onboarding = p.onboarding ?? {}
   const fa = p.financialAnalysis
   const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null)
-  const uploadedAt = Date.parse(String(p.documents?.financialStatement?.uploadedAt ?? ""))
+  // Newest upload among the statements the funds check reads (utils/documentConfig.ts STATEMENT_KEYS).
+  const uploads = ["financialStatement", "financialStatement2", "financialStatement3"]
+    .map((k) => Date.parse(String(p.documents?.[k]?.uploadedAt ?? "")))
+    .filter(Number.isFinite)
+  const uploadedAt = uploads.length ? Math.max(...uploads) : Number.NaN
 
   let finances: FinanceFacts | null = null
   if (fa && typeof fa === "object" && num(fa.analysedAt) !== null) {
