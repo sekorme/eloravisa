@@ -9,7 +9,8 @@ import { PREMIUM_PLAN_IDS } from "@/lib/billing/plans";
 import { getCountryByName } from "@/components/countries";
 import { getRequiredDocuments } from "@/utils/documentConfig";
 import { getApprovedQuestions } from "@/lib/interviewQuestions";
-import { buildApplicationFile, buildConsularInstruction, pickOfficer, type ApplicantRecord, type Officer } from "@/lib/consularInterview";
+import { buildApplicationFile, buildConsularInstruction, pickOfficer, type ApplicantRecord, type Officer, type OfficerVoice } from "@/lib/consularInterview";
+import { chooseAvatar, startAvatarSession, stopAvatarSession, type AvatarChoice, type AvatarConnection } from "@/lib/liveAvatar";
 
 // Every purpose the client can request maps to a fixed model + policy here.
 // The client only ever sends `purpose` — never a model or a charge flag —
@@ -41,7 +42,7 @@ type Purpose = keyof typeof PURPOSES;
 // The consular officer's persona and prompt, built from the applicant's saved
 // profile (lib/consularInterview.ts). Throws a user-facing message when the
 // profile can't support an interview, before anything is charged.
-async function prepareConsularInterview(userData: FirebaseFirestore.DocumentData | undefined) {
+async function prepareConsularInterview(userData: FirebaseFirestore.DocumentData | undefined, voice?: OfficerVoice) {
     const onboarding = (userData?.onboarding ?? {}) as Record<string, unknown>;
     const destination = typeof onboarding.destination === "string" ? onboarding.destination : "";
     const country = getCountryByName(destination);
@@ -61,7 +62,7 @@ async function prepareConsularInterview(userData: FirebaseFirestore.DocumentData
     // Optional: the interview runs without the question bank if it fails.
     const reportedQuestions = await getApprovedQuestions(country.name, visaType).catch(() => [] as string[]);
 
-    const officer = pickOfficer();
+    const officer = pickOfficer(Math.random, voice);
     return {
         officer,
         systemInstruction: buildConsularInstruction({ country, visaType, officer, applicationFile, reportedQuestions }),
@@ -115,9 +116,13 @@ export async function POST(req: NextRequest) {
     }
 
     let consular: { officer: Officer; systemInstruction: string } | undefined;
+    // The officer's video face (lib/liveAvatar.ts). Optional: without it the
+    // interview shows the drawn officer.
+    let avatarChoice: AvatarChoice | null = null;
     if (purpose === "consular_interview") {
+        avatarChoice = chooseAvatar();
         try {
-            consular = await prepareConsularInterview(userData);
+            consular = await prepareConsularInterview(userData, avatarChoice?.voice);
         } catch (err) {
             return NextResponse.json({ error: err instanceof Error ? err.message : "Could not prepare the interview" }, { status: 400 });
         }
@@ -133,6 +138,15 @@ export async function POST(req: NextRequest) {
             );
         }
     }
+
+    // Started alongside the Gemini token, after the charge, so avatar minutes
+    // are only ever spent on a paid interview. A failure just means no avatar.
+    const avatarPromise: Promise<AvatarConnection | null> = avatarChoice
+        ? startAvatarSession(avatarChoice).catch((err) => {
+            console.warn("LiveAvatar session failed to start:", err);
+            return null;
+        })
+        : Promise.resolve(null);
 
     try {
         const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1alpha" } });
@@ -165,8 +179,11 @@ export async function POST(req: NextRequest) {
             ? await buildEloraInstruction(uid, "voice", userData)
             : consular?.systemInstruction;
 
-        return NextResponse.json({ token: authToken.name, systemInstruction, officer: consular?.officer });
+        const avatar = await avatarPromise;
+        return NextResponse.json({ token: authToken.name, systemInstruction, officer: consular?.officer, avatar });
     } catch (err) {
+        const avatar = await avatarPromise;
+        if (avatar) await stopAvatarSession(avatar.sessionId);
         if (policy.chargeUpfront > 0) {
             await refundTokensAdmin(uid, policy.chargeUpfront).catch(() => {});
         }

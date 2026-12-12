@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { Officer } from "@/lib/consularInterview";
 
 interface OfficerWindowProps {
@@ -8,13 +9,23 @@ interface OfficerWindowProps {
     consulate: string;
     ticket: string;
     clock: string;
+    /** The officer's live video face (LiveAvatar); the drawing shows without it. */
+    avatarVideo?: MediaStream | null;
 }
 
 /**
  * The live interview stage: the officer behind glass at their numbered window.
  * The speaking state comes from the actual audio playback (useLiveAPI).
  */
-export function OfficerWindow({ officer, speaking, consulate, ticket, clock }: OfficerWindowProps) {
+export function OfficerWindow({ officer, speaking, consulate, ticket, clock, avatarVideo }: OfficerWindowProps) {
+    const videoRef = useRef<HTMLVideoElement>(null);
+    useEffect(() => {
+        const el = videoRef.current;
+        if (!el) return;
+        el.srcObject = avatarVideo ?? null;
+        if (avatarVideo) el.play().catch(() => {});
+    }, [avatarVideo]);
+
     const windowNo = officer ? String(officer.window).padStart(2, "0") : "--";
     return (
         <div className="absolute inset-0 flex flex-col bg-gradient-to-b from-[#0d2e25] to-lp-navy">
@@ -33,7 +44,17 @@ export function OfficerWindow({ officer, speaking, consulate, ticket, clock }: O
             {/* Booth: officer behind glass */}
             <div className="relative mx-auto mt-4 flex w-[min(78%,520px)] flex-1 items-end justify-center overflow-hidden rounded-t-[1.75rem] border border-b-0 border-white/15 bg-[#0f3329]">
                 <div className="lp-grid-dots pointer-events-none absolute inset-0 opacity-[0.08]" aria-hidden="true" />
-                <div className="relative mb-0 flex h-[78%] max-h-[300px] w-full items-end justify-center" aria-hidden="true">
+                {/* Muted: the avatar's voice plays from its own audio element (lib/liveAvatarClient.ts). */}
+                <video
+                    ref={videoRef}
+                    className={`absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-500 ${avatarVideo ? "opacity-100" : "opacity-0"}`}
+                    aria-label={avatarVideo ? `${officer?.name ?? "The officer"}, on video` : undefined}
+                    aria-hidden={avatarVideo ? undefined : true}
+                    muted
+                    playsInline
+                    autoPlay
+                />
+                <div className={`relative mb-0 h-[78%] max-h-[300px] w-full items-end justify-center ${avatarVideo ? "hidden" : "flex"}`} aria-hidden="true">
                     {/* Speaking rings around the head */}
                     <div className="absolute left-1/2 top-[6%] h-[34%] aspect-square -translate-x-1/2">
                         {speaking && (

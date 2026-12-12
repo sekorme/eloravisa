@@ -1,5 +1,6 @@
 import { auth } from "@/firebase/client";
 import { OFFICER_VOICES, type Officer } from "@/lib/consularInterview";
+import type { AvatarConnection } from "@/lib/liveAvatarClient";
 
 export type GeminiSessionPurpose = "consular_interview" | "interview_dash" | "assistant_voice";
 
@@ -14,7 +15,7 @@ export async function mintGeminiSessionToken(purpose: GeminiSessionPurpose): Pro
 // for purposes that have one (assistant_voice: Elora with the user's profile).
 export async function mintGeminiSession(
     purpose: GeminiSessionPurpose,
-): Promise<{ token: string; systemInstruction?: string; officer?: Officer }> {
+): Promise<{ token: string; systemInstruction?: string; officer?: Officer; avatar?: AvatarConnection }> {
     if (!auth.currentUser) {
         throw new Error("You must be logged in to start a session.");
     }
@@ -35,10 +36,17 @@ export async function mintGeminiSession(
         token: data.token as string,
         systemInstruction: typeof data.systemInstruction === "string" ? data.systemInstruction : undefined,
         officer: isOfficer(data.officer) ? data.officer : undefined,
+        avatar: isAvatarConnection(data.avatar) ? data.avatar : undefined,
     };
 }
 
 function isOfficer(v: unknown): v is Officer {
     const o = v as Officer | null;
     return !!o && typeof o.name === "string" && (OFFICER_VOICES as readonly string[]).includes(o.voice) && Number.isInteger(o.window);
+}
+
+function isAvatarConnection(v: unknown): v is AvatarConnection {
+    const a = v as AvatarConnection | null;
+    return !!a && typeof a.sessionToken === "string" && typeof a.livekitUrl === "string"
+        && typeof a.livekitToken === "string" && typeof a.wsUrl === "string" && a.wsUrl.startsWith("wss://");
 }

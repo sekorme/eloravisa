@@ -27,6 +27,12 @@ describe("pickOfficer", () => {
     }
   })
 
+  it("uses the pinned voice when given one", () => {
+    for (const r of [0, 0.5, 0.999999]) {
+      expect(pickOfficer(() => r, "Sadaltager").voice).toBe("Sadaltager")
+    }
+  })
+
   it("stays in range when rand returns exactly 1", () => {
     const o = pickOfficer(() => 1)
     expect(OFFICER_VOICES).toContain(o.voice)

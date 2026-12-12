@@ -28,7 +28,7 @@ export default function App() {
     const [isCameraVisible, setIsCameraVisible] = useState(true);
     const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
     const meterRef = useRef<HTMLDivElement>(null);
-    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking } = useLiveAPI();
+    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking, avatarVideo } = useLiveAPI();
     const deviceCheck = useDeviceCheck(videoRef, meterRef);
     // Queue number, the after-interview slip, and the optional room sound.
     const [ticket, setTicket] = useState("");
@@ -255,7 +255,7 @@ export default function App() {
                         <div className="lp-grid-dots pointer-events-none absolute inset-0 opacity-[0.12]" aria-hidden="true" />
 
                         {phase === "live" && (
-                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} />
+                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} avatarVideo={avatarVideo} />
                         )}
 
                         {/* One video element throughout: the waiting-room preview fills the
