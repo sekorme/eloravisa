@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { checkStatement, namesMatch, statementRules, type CheckContext, type StatementFacts } from "./statementChecks"
+import { checkStatement, combineChecks, namesMatch, statementRules, type CheckContext, type StatementFacts } from "./statementChecks"
 
 const NOW = Date.parse("2026-12-01T00:00:00Z")
 const DAY = 86_400_000
@@ -113,5 +113,32 @@ describe("namesMatch", () => {
     ["", "Kwame Mensah", false],
   ])("%s vs %s → %s", (a, b, want) => {
     expect(namesMatch(a, b)).toBe(want)
+  })
+})
+
+describe("combineChecks", () => {
+  const together = {
+    funds: { id: "funds" as const, status: "pass" as const, title: "Funds", detail: "Together they cover it." },
+    stability: { id: "stability" as const, status: "warn" as const, title: "Steady", detail: "Explain a deposit." },
+  }
+
+  it("uses the combined funds and stability rows for a single statement", () => {
+    const own = checkStatement(facts(), ctx({ closingInRequired: 1 }))
+    const out = combineChecks([{ label: "Bank statement", checks: own }], together)
+    expect(out.map((c) => c.id)).toEqual(["funds", "history", "recency", "holder", "stability", "readability"])
+    expect(out[0]).toBe(together.funds)
+    expect(out[4]).toBe(together.stability)
+    expect(out[1]).toEqual(own.find((c) => c.id === "history"))
+  })
+
+  it("shows the worst statement per row and names the ones needing attention", () => {
+    const a = checkStatement(facts(), ctx())
+    const b = checkStatement(facts({ monthsCovered: 2, accountHolder: "Ama Owusu" }), ctx({ sponsored: true }))
+    const out = Object.fromEntries(combineChecks([{ label: "Bank statement", checks: a }, { label: "Second bank statement", checks: b }], together).map((c) => [c.id, c]))
+    expect(out.history.status).toBe("fail")
+    expect(out.history.detail.startsWith("Second bank statement: Covers about 2 months")).toBe(true)
+    expect(out.history.fix?.href).toBe("/dashboard/application")
+    expect(out.holder.status).toBe("warn")
+    expect(out.recency).toMatchObject({ status: "pass", detail: "All 2 statements pass." })
   })
 })

@@ -3,10 +3,12 @@
 import React, { useEffect, useState } from "react"
 import Link from "next/link"
 import { onAuthStateChanged } from "firebase/auth"
-import { doc, onSnapshot } from "firebase/firestore"
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleHelp, Coins, Loader2, RefreshCw, Wallet, XCircle } from "lucide-react"
+import { deleteField, doc, onSnapshot, updateDoc } from "firebase/firestore"
+import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage"
+import { AlertTriangle, ArrowRight, CheckCircle2, CircleHelp, Coins, FilePlus2, Loader2, RefreshCw, Trash2, Wallet, XCircle } from "lucide-react"
 import { toast } from "sonner"
-import { auth, db } from "@/firebase/client"
+import { auth, db, storage } from "@/firebase/client"
+import { EXTRA_STATEMENTS, STATEMENT_KEYS } from "@/utils/documentConfig"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -76,10 +78,99 @@ function Checklist({ checks, rules }: { checks: StatementCheck[]; rules?: Financ
   )
 }
 
+type StoredDoc = { url: string; type?: string; name?: string; uploadedAt?: string }
+const ACCEPTED = ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+const MAX_BYTES = 20 * 1024 * 1024
+
+/**
+ * Up to two more statements (another account, or a sponsor's), stored like
+ * any document (users/{uid}.documents.financialStatement2/3, file under
+ * users/{uid}/documents/) and read by the funds check with the main one.
+ */
+function ExtraStatements({ docs, hasMain }: { docs: Record<string, StoredDoc | undefined>; hasMain: boolean }) {
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const upload = async (key: string, file: File | undefined) => {
+    const user = auth.currentUser
+    if (!user || !file) return
+    if (!ACCEPTED.includes(file.type)) return toast.error("Upload a PDF or an image (JPG, PNG or WebP).")
+    if (file.size > MAX_BYTES) return toast.error("That file is over 20MB.")
+    setBusy(key)
+    try {
+      const fileRef = ref(storage, `users/${user.uid}/documents/${key}_${Date.now()}_${file.name.replace(/[^\w.-]+/g, "_").slice(-80)}`)
+      await uploadBytes(fileRef, file, { contentType: file.type })
+      const url = await getDownloadURL(fileRef)
+      const previous = docs[key]?.url
+      await updateDoc(doc(db, "users", user.uid), {
+        [`documents.${key}`]: { url, type: file.type, name: file.name, uploadedAt: new Date().toISOString() },
+      })
+      if (previous) await deleteObject(ref(storage, previous)).catch(() => {})
+      toast.success("Statement added. Run the check to include it.")
+    } catch {
+      toast.error("Upload failed. Please try again.")
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const remove = async (key: string) => {
+    const user = auth.currentUser
+    const url = docs[key]?.url
+    if (!user || !url) return
+    setBusy(key)
+    try {
+      await deleteObject(ref(storage, url)).catch((err) => {
+        if (err?.code !== "storage/object-not-found") throw err
+      })
+      await updateDoc(doc(db, "users", user.uid), { [`documents.${key}`]: deleteField() })
+      toast.success("Statement removed")
+    } catch {
+      toast.error("Couldn't remove it. Please try again.")
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="rounded-[1.5rem] border border-lp-line bg-lp-card p-6">
+      <p className="font-medium">More than one account?</p>
+      <p className="mt-1 text-sm text-lp-muted">
+        Add up to two more statements, such as a savings account or your sponsor&apos;s. We check each one and add the balances together.
+      </p>
+      <ul className="mt-4 space-y-2">
+        {EXTRA_STATEMENTS.map(({ key, title }) => {
+          const stored = docs[key]
+          return (
+            <li key={key} className="flex items-center gap-3 rounded-xl border border-lp-line p-3 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">{title}</span>
+                <span className="block truncate text-xs text-lp-muted">{stored ? stored.name ?? "Uploaded" : "Not added"}</span>
+              </span>
+              {busy === key ? (
+                <Loader2 className="h-4 w-4 animate-spin text-lp-muted" aria-label="Working" />
+              ) : stored ? (
+                <Button type="button" variant="ghost" size="sm" onClick={() => remove(key)} aria-label={`Remove ${title.toLowerCase()}`}>
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              ) : (
+                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-lp-line px-3 py-1.5 text-xs font-medium hover:bg-lp-sky ${hasMain ? "" : "pointer-events-none opacity-50"}`}>
+                  <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" /> Add
+                  <input type="file" accept={ACCEPTED.join(",")} className="sr-only" disabled={!hasMain || busy !== null} onChange={(e) => { upload(key, e.target.files?.[0]); e.target.value = "" }} />
+                </label>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 export default function FinancesPage() {
   const [analysis, setAnalysis] = useState<(FinancialAnalysis & { input?: FinanceInput }) | null>(null)
   const [hasStatement, setHasStatement] = useState<boolean | null>(null)
   const [statementUploadedAt, setStatementUploadedAt] = useState<number | null>(null)
+  const [docs, setDocs] = useState<Record<string, StoredDoc | undefined>>({})
   const [input, setInput] = useState<FinanceInput>({ stayMonths: 12, extraCosts: 0, fundedBy: "self" })
   const [running, setRunning] = useState(false)
 
@@ -93,8 +184,14 @@ export default function FinancesPage() {
         setAnalysis(saved)
         if (saved?.input) setInput(saved.input)
         setHasStatement(!!snap.get("documents.financialStatement"))
-        const uploaded = Date.parse(String(snap.get("documents.financialStatement.uploadedAt") ?? ""))
-        setStatementUploadedAt(Number.isFinite(uploaded) ? uploaded : null)
+        const documents = (snap.get("documents") ?? {}) as Record<string, StoredDoc | string | undefined>
+        setDocs(Object.fromEntries(STATEMENT_KEYS.map((k) => {
+          const d = documents[k]
+          return [k, typeof d === "string" ? { url: d } : d]
+        })))
+        // Newest statement upload, to spot a check that's out of date.
+        const uploads = STATEMENT_KEYS.map((k) => Date.parse(String((documents[k] as StoredDoc | undefined)?.uploadedAt ?? ""))).filter(Number.isFinite)
+        setStatementUploadedAt(uploads.length ? Math.max(...uploads) : null)
       })
     })
     return () => {
@@ -160,10 +257,12 @@ export default function FinancesPage() {
         </form>
       )}
 
+      {hasStatement && <ExtraStatements docs={docs} hasMain={!!hasStatement} />}
+
       {analysis && statementUploadedAt !== null && statementUploadedAt > analysis.analysedAt && (
         <div className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
           <RefreshCw className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>You uploaded a new statement after this check. Run the check again to see results for the new one.</span>
+          <span>You changed your statements after this check. Run the check again to see results for them.</span>
         </div>
       )}
 
@@ -175,6 +274,34 @@ export default function FinancesPage() {
             )}
             <div className="rounded-[1.5rem] border border-lp-line bg-lp-card p-6 lp-shadow">
               <p className="text-sm">{analysis.summary}</p>
+              {analysis.statements && analysis.statements.length > 1 && (
+                <div className="mt-5 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <caption className="sr-only">Statements checked</caption>
+                    <thead className="text-xs text-lp-muted">
+                      <tr><th className="pb-2 font-medium">Statement</th><th className="pb-2 font-medium">Account holder</th><th className="pb-2 text-right font-medium">Closing balance</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-lp-line">
+                      {analysis.statements.map((st) => (
+                        <tr key={st.key}>
+                          <td className="py-2">{st.label}</td>
+                          <td className="py-2 text-lp-muted">{st.accountHolder ?? "—"}</td>
+                          <td className="py-2 text-right tabular-nums">{money(st.closingBalance, st.currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {analysis.required && (
+                      <tfoot>
+                        <tr className="border-t border-lp-line font-medium">
+                          <td className="pt-2" colSpan={2}>Together, in {analysis.required.currency}</td>
+                          <td className="pt-2 text-right tabular-nums">{analysis.combinedInRequired != null ? `about ${money(analysis.combinedInRequired, analysis.required.currency)}` : "couldn't convert"}</td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                  <p className="mt-3 text-xs text-lp-muted">The balances below are from your main statement.</p>
+                </div>
+              )}
               <dl className="mt-5 grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
                 {([
                   ["Closing balance", money(analysis.closingBalance, analysis.currency)],

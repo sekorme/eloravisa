@@ -65,10 +65,12 @@ service cloud.firestore {
       // client-side before deleting the auth user.
       allow delete: if isOwner(uid);
 
-      // AI document-review results and mock-interview session history.
-      // Only ever read/written by their owner from their own dashboard.
+      // AI document-review results. Written only server-side
+      // (analyzeDocument in action/ai.ts, Admin SDK): the scores feed the
+      // readiness score, so the client must not set them. The owner can read
+      // them, and delete one along with its document.
       match /reviews/{reviewId} {
-        allow read, write: if isOwner(uid);
+        allow read, delete: if isOwner(uid);
       }
 
       // Written only server-side (action/interviewSessions.ts, Admin SDK):

@@ -30,7 +30,7 @@ interface ChecklistItemProps {
     documentUrl?: string;
     documentUploadedAt?: string;
     mimeType?: string;
-    reviewData?: any;
+    reviewData?: { score?: number } | null;
     adminReview?: AdminDocumentReview;
 }
 
@@ -44,7 +44,6 @@ export default function ChecklistItem({
     isUploaded,
     documentUrl,
     documentUploadedAt,
-    mimeType,
     reviewData,
     adminReview,
 }: ChecklistItemProps) {
@@ -77,7 +76,7 @@ export default function ChecklistItem({
         if (teamReview) {
             status = teamReview.status === "approved" ? "completed" : "in-progress";
         } else if (reviewData) {
-            status = reviewData.score >= 80 ? "completed" : "in-progress";
+            status = (reviewData.score ?? 0) >= 80 ? "completed" : "in-progress";
         } else {
             status = "in-progress";
         }
@@ -266,10 +265,8 @@ export default function ChecklistItem({
                 <DocumentReviewModal
                     isOpen={isReviewModalOpen}
                     onClose={() => setIsReviewModalOpen(false)}
-                    documentUrl={documentUrl}
                     documentType={docKey}
                     documentLabel={title}
-                    mimeType={mimeType || 'application/pdf'}
                 />
             )}
         </>
