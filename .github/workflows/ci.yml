@@ -36,13 +36,11 @@ jobs:
           node-version: 24 # matches the Vercel project
           cache: npm
 
-      # package-lock.json is written by npm 12; Node 24 ships npm 11, which
-      # resolves a few optional peers differently and rejects the lock file.
-      - name: Use npm 12
-        run: npm install -g npm@12
-
+      # `npm install`, as Vercel's build does: the lock file was written on
+      # macOS with npm 12, and `npm ci` on Linux rejects it as out of sync
+      # (optional platform packages resolve differently).
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: Typecheck
         run: npx tsc --noEmit -p tsconfig.json
