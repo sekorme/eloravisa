@@ -1,0 +1,59 @@
+# Fast checks on every pull request and every push to main.
+#
+# The full `next build` is not repeated here: Vercel already builds every
+# push and pull request (with the real environment variables), and a failed
+# production build never replaces the live site. This job catches type and
+# lint errors before merge, and needs no secrets.
+#
+# Lint covers only the .ts/.tsx files a change touches, so the existing lint
+# backlog elsewhere doesn't fail every run. Clean files as you touch them.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Typecheck and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # matches the Vercel project
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Lint changed files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # First push of a branch has no "before" commit; fall back to the parent.
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="$(git rev-parse HEAD~1)"
+          fi
+          git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD -- '*.ts' '*.tsx' > changed.txt
+          if [ ! -s changed.txt ]; then
+            echo "No TypeScript files changed."
+            exit 0
+          fi
+          echo "Linting:"; cat changed.txt
+          xargs -d '\n' npx eslint < changed.txt
