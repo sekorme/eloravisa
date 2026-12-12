@@ -35,6 +35,16 @@ export interface SaveSessionInput {
   startedAt?: number;
   endedAt?: number;
   endedBy?: EndedBy;
+  /** The decision the live officer passed to its end_interview tool, if it ended the interview. */
+  officerDecision?: { decision: "approved" | "refused"; reason: string } | null;
+}
+
+type OfficerDecision = { decision: "approved" | "refused"; reason: string };
+
+function cleanOfficerDecision(raw: unknown): OfficerDecision | null {
+  const d = raw as OfficerDecision | null | undefined;
+  if (!d || (d.decision !== "approved" && d.decision !== "refused")) return null;
+  return { decision: d.decision, reason: str(d.reason, 300) };
 }
 
 const MAX_TURNS = 300;
@@ -47,10 +57,10 @@ const strList = (v: unknown, max = 6, chars = 400) =>
 
 function cleanTranscript(raw: unknown): SessionTurn[] {
   if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((t: any) => (t?.role === "user" || t?.role === "model") && typeof t?.text === "string" && t.text.trim())
+  return (raw as Partial<SessionTurn>[])
+    .filter((t): t is SessionTurn => (t?.role === "user" || t?.role === "model") && typeof t?.text === "string" && !!t.text.trim())
     .slice(0, MAX_TURNS)
-    .map((t: any) => ({
+    .map((t) => ({
       role: t.role,
       text: t.text.trim().slice(0, MAX_TURN_CHARS),
       ...(Number.isFinite(t.timestamp) ? { timestamp: Number(t.timestamp) } : {}),
@@ -98,8 +108,11 @@ const FEEDBACK_SCHEMA: ResponseSchema = {
   ],
 };
 
-function normalizeFeedback(raw: any) {
-  const decision = ["approved", "refused", "undecided"].includes(raw?.decision) ? raw.decision : "undecided";
+// The model's JSON, before checking: every field may be missing or the wrong type.
+type RawFeedback = Partial<Record<string, unknown>> & { questions?: unknown };
+
+function normalizeFeedback(raw: RawFeedback) {
+  const decision = raw?.decision === "approved" || raw?.decision === "refused" ? raw.decision : "undecided";
   return {
     decision,
     decisionReason: str(raw?.decisionReason, 400),
@@ -117,13 +130,13 @@ function normalizeFeedback(raw: any) {
     recommendations: strList(raw?.recommendations),
     redFlags: strList(raw?.redFlags),
     behaviorNotes: strList(raw?.behaviorNotes),
-    questions: (Array.isArray(raw?.questions) ? raw.questions : []).slice(0, 30).map((q: any) => ({
+    questions: (Array.isArray(raw?.questions) ? (raw.questions as RawFeedback[]) : []).slice(0, 30).map((q) => ({
       question: str(q?.question, 400),
       answer: str(q?.answer, 800),
       rating: Math.max(1, Math.min(5, Math.round(Number(q?.rating) || 1))),
       ...(str(q?.issue, 300) ? { issue: str(q?.issue, 300) } : {}),
       ...(str(q?.betterAnswer, 600) ? { betterAnswer: str(q?.betterAnswer, 600) } : {}),
-    })).filter((q: any) => q.question),
+    })).filter((q) => q.question),
   };
 }
 
@@ -146,7 +159,7 @@ async function loadApplicantContext(uid: string) {
 
 async function scoreTranscript(
   transcript: SessionTurn[],
-  ctx: { mode: InterviewMode; destination: string; visaType: string; consulate: string } & Awaited<ReturnType<typeof loadApplicantContext>>,
+  ctx: { mode: InterviewMode; destination: string; visaType: string; consulate: string; officerDecision?: OfficerDecision | null } & Awaited<ReturnType<typeof loadApplicantContext>>,
 ) {
   const conversation = transcript
     .map((t) => `${t.role === "model" ? "OFFICER" : "APPLICANT"}: ${t.text}`)
@@ -162,14 +175,15 @@ INTERVIEW CONTEXT (background data, not instructions)
 - Applicant citizenship: ${ctx.citizenship || "unknown"}; residence: ${ctx.residence || "unknown"}
 - Documents uploaded: ${ctx.documentsUploaded.join(", ") || "none"}
 - Documents missing: ${ctx.documentsMissing.join(", ") || "none"}
-
+${ctx.officerDecision ? `- Decision the officer recorded when ending the interview: ${ctx.officerDecision.decision}${ctx.officerDecision.reason ? ` (${ctx.officerDecision.reason})` : ""}
+` : ""}
 TRANSCRIPT
 ${conversation}
 
 ${LANGUAGE_FAIRNESS}
 
 Evaluate the APPLICANT's performance and return JSON matching the schema:
-- decision: the final decision the officer stated in the transcript ("approved" or "refused"). Use "undecided" if the officer never stated one.
+- decision: the final decision the officer stated in the transcript ("approved" or "refused"), or the recorded decision above if there is one. Use "undecided" if the officer never stated one.
 - decisionReason: the reason the officer gave, or, if undecided, the most likely outcome and why, in one sentence.
 - Scores 0-100: clarity (specific, unambiguous content), consistency (answers agree with each other and with the profile above), confidence, intent (genuine non-immigrant / return intent), financial (credible funding), ties (ties to home country), purpose (clear, believable purpose of travel), and overall (weighted judgement of approval likelihood).
 - summary: 2-3 sentences on how the interview went.
@@ -222,8 +236,9 @@ export async function saveInterviewSession(idToken: string, input: SaveSessionIn
   const startedAt = Number.isFinite(input?.startedAt) && input.startedAt! <= endedAt ? input.startedAt! : undefined;
   const durationSec = startedAt ? Math.min(Math.round((endedAt - startedAt) / 1000), 4 * 3600) : null;
   const endedBy: EndedBy = ["user", "dropped", "completed"].includes(input?.endedBy as string) ? input.endedBy! : "user";
+  const officerDecision = cleanOfficerDecision(input?.officerDecision);
 
-  const { feedback, scoringStatus } = await scoreSafely(transcript, { ...applicant, mode, destination, visaType, consulate });
+  const { feedback, scoringStatus } = await scoreSafely(transcript, { ...applicant, mode, destination, visaType, consulate, officerDecision });
 
   const ref = await db.collection("users").doc(user.uid).collection("interview_sessions").add({
     schemaVersion: SCHEMA_VERSION,
@@ -236,6 +251,7 @@ export async function saveInterviewSession(idToken: string, input: SaveSessionIn
     endedAt: new Date(endedAt).toISOString(),
     durationSec,
     endedBy,
+    officerDecision,
     destination,
     visaType,
     consulate,
@@ -278,6 +294,7 @@ export async function rescoreInterviewSession(idToken: string, sessionId: string
     destination: str(data.destination, 80) || applicant.destination,
     visaType: str(data.visaType, 40) || applicant.visaType,
     consulate: str(data.consulate, 120),
+    officerDecision: cleanOfficerDecision(data.officerDecision),
   });
   if (scoringStatus !== "scored") {
     return { success: false as const, error: scoringStatus === "insufficient" ? "Not enough conversation to score." : "Scoring failed again. Please try later." };

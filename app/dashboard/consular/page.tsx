@@ -19,8 +19,20 @@ export default function App() {
     const transcriptBoxRef = useRef<HTMLDivElement>(null);
     const [isCameraVisible, setIsCameraVisible] = useState(true);
     const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
-    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord } = useLiveAPI();
+    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer } = useLiveAPI();
     const [isSecure, setIsSecure] = useState(true);
+    const [elapsedSec, setElapsedSec] = useState(0);
+
+    // Interview clock, shown while connected.
+    useEffect(() => {
+        if (status !== "connected") return;
+        const startedAt = Date.now();
+        setElapsedSec(0);
+        const t = window.setInterval(() => setElapsedSec(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+        return () => window.clearInterval(t);
+    }, [status]);
+    const clock = `${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, "0")}`;
+    const officerLabel = officer?.name ?? "Officer";
 
     // Update selectedCountry when destination changes
     useEffect(() => {
@@ -56,11 +68,12 @@ export default function App() {
         if (videoRef.current && selectedCountry) {
             try {
                 await connect(videoRef.current, selectedCountry);
-            } catch (err: any) {
-                if (err.message === "Insufficient tokens") {
+            } catch (err) {
+                const message = err instanceof Error ? err.message : "";
+                if (message === "Insufficient tokens") {
                     toast.error("Insufficient tokens. Please top up to start a session.");
                 } else {
-                    toast.error(err.message || "Failed to start session");
+                    toast.error(message || "Failed to start session");
                 }
             }
         }
@@ -80,7 +93,7 @@ export default function App() {
         const record = getSessionRecord();
         if (!auth.currentUser || record.turns.length === 0) return;
 
-        const toastId = toast.loading("Scoring your interview...");
+        const toastId = toast.loading(record.endedBy === "completed" ? `${officer?.name ?? "The officer"} has ended the interview. Scoring it...` : "Scoring your interview...");
         try {
             const idToken = await auth.currentUser.getIdToken();
             const result = await saveInterviewSession(idToken, {
@@ -92,6 +105,7 @@ export default function App() {
                 startedAt: record.startedAt ?? undefined,
                 endedAt: record.endedAt ?? undefined,
                 endedBy: record.endedBy,
+                officerDecision: record.officerDecision,
             });
 
             if (!result.success) {
@@ -225,6 +239,11 @@ export default function App() {
                         {status === 'connected' && (
                             <div className="pointer-events-none absolute left-6 right-6 top-6 flex items-start justify-between">
                                 <div className="flex flex-col gap-2">
+                                    {officer && (
+                                        <div className="whitespace-nowrap rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-white backdrop-blur sm:text-[10px]">
+                                            {officer.name} · Window {officer.window} · <span className="tabular-nums">{clock}</span>
+                                        </div>
+                                    )}
                                     <div className="whitespace-nowrap rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-[#8FCDAF] backdrop-blur sm:text-[10px]">Emotion Tracking: Active</div>
                                     <div className="flex items-center gap-2 rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-white/80 backdrop-blur sm:text-[10px]">
                                         <Mic className="h-3 w-3 text-red-400 animate-pulse" /> Recording
@@ -305,9 +324,9 @@ export default function App() {
                         <h3 className="mb-4 font-display text-[10px] font-medium uppercase tracking-[0.18em] text-lp-muted">Instructions</h3>
                         <ol className="space-y-2.5 text-sm text-lp-fg/85">
                             {[
-                                "Answer questions naturally, just like a real visa interview.",
-                                "The AI evaluates both your verbal answers and facial expressions.",
-                                "Ensure your face is well-lit and clearly visible in the camera.",
+                                "The officer speaks first and has your profile on screen. Answer naturally and keep to the facts in it.",
+                                "Like a real window interview it takes a few minutes. The officer ends it when they've decided.",
+                                "The officer reads both your answers and your expressions, so keep your face well lit and in view.",
                             ].map((tip, i) => (
                                 <li key={tip} className="flex items-start gap-3 rounded-xl border border-lp-line bg-lp-card-2 p-3">
                                     <span className="mt-0.5 font-display text-[10px] font-semibold text-lp-azure">0{i + 1}</span>
@@ -378,7 +397,7 @@ export default function App() {
                                             {t.role === 'user' ? (
                                                 <><span>You</span> <User className="h-3 w-3" /></>
                                             ) : (
-                                                <><BotMessageSquare className="h-3 w-3 text-lp-azure" /> <span className="text-lp-azure">Officer</span></>
+                                                <><BotMessageSquare className="h-3 w-3 text-lp-azure" /> <span className="text-lp-azure">{officerLabel}</span></>
                                             )}
                                         </div>
                                         <div className={`max-w-[95%] rounded-2xl px-4 py-3 text-sm leading-relaxed transition-all duration-300 sm:max-w-[92%] ${

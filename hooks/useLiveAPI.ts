@@ -1,13 +1,13 @@
 "use client";
 
 import {useState, useRef, useCallback, useEffect} from "react";
-import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
+import { GoogleGenAI, LiveServerMessage, Modality, Type, type FunctionDeclaration, type LiveServerToolCall, type Session } from "@google/genai";
 import { Country } from "@/components/countries";
 import {onAuthStateChanged, User} from "firebase/auth";
 import {auth} from "@/firebase/client";
 import {getCurrentUserDetails} from "@/action/user";
-import {mintGeminiSessionToken} from "@/lib/geminiSession";
-import { LANGUAGE_FAIRNESS } from "@/lib/languageFairness";
+import {mintGeminiSession} from "@/lib/geminiSession";
+import { OPENING_CUE, TIME_UP_CUE, soundsLikeDecision, type Officer } from "@/lib/consularInterview";
 
 export interface TranscriptItem {
     id: string;
@@ -25,40 +25,70 @@ export interface SessionRecord {
     turns: { id: string; role: 'user' | 'model'; text: string; timestamp: number }[];
     startedAt: number | null;
     endedAt: number | null;
-    endedBy: 'user' | 'dropped';
+    endedBy: 'user' | 'dropped' | 'completed';
+    /** What the officer passed to end_interview, if they ended it. */
+    officerDecision: OfficerDecision | null;
 }
+
+export interface OfficerDecision {
+    decision: 'approved' | 'refused';
+    reason: string;
+}
+
+// The officer calls this after saying the decision out loud; the client then
+// lets the audio finish and hangs up (see endWhenQuiet in connect).
+const END_INTERVIEW: FunctionDeclaration = {
+    name: "end_interview",
+    description: "Ends the interview. Call it right after you have told the applicant your decision or recommendation out loud.",
+    parameters: {
+        type: Type.OBJECT,
+        properties: {
+            decision: { type: Type.STRING, enum: ["approved", "refused"], description: "Your decision or recommendation." },
+            reason: { type: Type.STRING, description: "The main reason, in one sentence." },
+        },
+        required: ["decision", "reason"],
+    },
+};
+
+// Real window interviews are a few minutes. At TIME_UP the officer is told to
+// decide; at HARD_STOP the client hangs up regardless.
+const TIME_UP_MS = 8 * 60 * 1000;
+const HARD_STOP_MS = 10 * 60 * 1000;
+// Frames sent to the officer: 1 a second, at most this wide. Enough to read a
+// face; the old 2 full-size frames a second cost more and added nothing.
+const VIDEO_FRAME_MS = 1000;
+const VIDEO_MAX_WIDTH = 640;
 
 export function useLiveAPI() {
     const [status, setStatus] = useState<"disconnected" | "connecting" | "connected">("disconnected");
     const [transcripts, setTranscripts] = useState<TranscriptItem[]>([]);
     const [error, setError] = useState<string | null>(null);
-    const [userData, setUserData] = useState<any | null>(null);
+    const [userData, setUserData] = useState<Awaited<ReturnType<typeof getCurrentUserDetails>> | null>(null);
     const [currentUser, setCurrentUser] = useState<User | null>(null);
     const [destination, setDestination] = useState<string>("");
     const [visaType, setVisaType] = useState<string>("");
-    const [documents, setDocuments] = useState<any[]>([]);
+    const [documents, setDocuments] = useState<({ name: string } & Record<string, unknown>)[]>([]);
+    const [officer, setOfficer] = useState<Officer | null>(null);
 
     const audioCtxRef = useRef<AudioContext | null>(null);
     const nextStartTimeRef = useRef<number>(0);
     const streamRef = useRef<MediaStream | null>(null);
     const processorRef = useRef<ScriptProcessorNode | null>(null);
     const videoIntervalRef = useRef<number | null>(null);
-    const sessionRef = useRef<any>(null);
+    const sessionRef = useRef<Session | null>(null);
     const audioSourcesRef = useRef<AudioBufferSourceNode[]>([]);
     const transcriptTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     // Set right before we close the session ourselves, so onclose can tell a
     // normal hangup (empty/synthetic close event, nothing to report) apart
     // from the server or network dropping the connection unexpectedly.
     const intentionalCloseRef = useRef(false);
-    // connect() is memoised once, so it reads the profile through this ref —
-    // reading state directly would see the empty values from the first render.
-    const profileRef = useRef({ destination: "", visaType: "", documents: [] as any[] });
     const sessionLogRef = useRef<Map<string, SessionRecord['turns'][number]>>(new Map());
-    const sessionTimesRef = useRef<{ startedAt: number | null; endedAt: number | null; endedBy: 'user' | 'dropped' }>({ startedAt: null, endedAt: null, endedBy: 'user' });
-
-    useEffect(() => {
-        profileRef.current = { destination, visaType, documents };
-    }, [destination, visaType, documents]);
+    const sessionTimesRef = useRef<{ startedAt: number | null; endedAt: number | null; endedBy: SessionRecord['endedBy'] }>({ startedAt: null, endedAt: null, endedBy: 'user' });
+    const officerDecisionRef = useRef<OfficerDecision | null>(null);
+    // Time limits and the end-of-interview wait; cleared on disconnect.
+    const timersRef = useRef<number[]>([]);
+    // When the last chunk of officer audio arrived, to tell when they've finished talking.
+    const lastAudioAtRef = useRef(0);
 
     // Records the latest text for a turn; turns keep their first-seen order.
     const logTurn = (id: string, role: 'user' | 'ai', text: string) => {
@@ -74,6 +104,7 @@ export function useLiveAPI() {
     const getSessionRecord = useCallback((): SessionRecord => ({
         turns: [...sessionLogRef.current.values()].filter(t => t.text.trim()),
         ...sessionTimesRef.current,
+        officerDecision: officerDecisionRef.current,
     }), []);
 
     useEffect(() => {
@@ -111,21 +142,11 @@ export function useLiveAPI() {
         setError(null);
         sessionLogRef.current = new Map();
         sessionTimesRef.current = { startedAt: null, endedAt: null, endedBy: 'user' };
-        const { destination, visaType, documents } = profileRef.current;
+        officerDecisionRef.current = null;
+        setOfficer(null);
         try {
             if (!auth.currentUser) {
                 throw new Error("You must be logged in to start a session.");
-            }
-
-            // Real questions applicants reported at this embassy (question bank).
-            // Optional: the interview runs without them if this fails.
-            let reportedQuestions: string[] = [];
-            try {
-                const qs = new URLSearchParams({ country: destination || selectedCountry.name, visaType: visaType || "" });
-                const res = await fetch(`/api/interview-questions?${qs}`, { headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } });
-                if (res.ok) reportedQuestions = (await res.json()).questions ?? [];
-            } catch {
-                reportedQuestions = [];
             }
 
             if (!selectedCountry.requiresInterview) {
@@ -134,8 +155,11 @@ export function useLiveAPI() {
 
             // Mints a short-lived token server-side (which also deducts the
             // interview cost atomically) so the real Gemini API key never
-            // reaches the browser.
-            const ephemeralToken = await mintGeminiSessionToken("consular_interview");
+            // reaches the browser. The server also builds the officer and
+            // their instruction from the saved profile (lib/consularInterview.ts).
+            const { token: ephemeralToken, systemInstruction, officer: sessionOfficer } = await mintGeminiSession("consular_interview");
+            if (!systemInstruction || !sessionOfficer) throw new Error("Failed to start session");
+            setOfficer(sessionOfficer);
             const genAI = new GoogleGenAI({ apiKey: ephemeralToken, httpOptions: { apiVersion: "v1alpha" } });
 
             // 1. Setup Audio Context
@@ -154,13 +178,13 @@ export function useLiveAPI() {
             let stream: MediaStream;
             try {
                 // Try to get both audio and video
-                stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-            } catch (mediaErr: any) {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS, video: true });
+            } catch (mediaErr) {
                 console.warn("Failed to get both audio and video, trying audio only:", mediaErr);
                 try {
                     // Fallback to audio only if video fails (e.g. no camera)
-                    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                } catch (audioErr: any) {
+                    stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
+                } catch {
                     throw new Error("Could not access microphone or camera. Please ensure permissions are granted.");
                 }
             }
@@ -178,117 +202,72 @@ export function useLiveAPI() {
             let userMessageId = Math.random().toString(36).substring(7);
             let currentAiText = "";
             let currentUserText = "";
-            const agentmodels = ["Zephyr", "Callirrhoe", "Leda", "Sadaltager"];
-            const randomIndexModel = Math.floor(Math.random() * agentmodels.length);
-            const selectedAgent = agentmodels[randomIndexModel];
+            // Hangs up once the officer has stopped talking (no new audio for
+            // a moment and the playback queue has drained), or after 15s.
+            // Waits at least 3s in case the officer calls the tool before
+            // speaking the decision.
+            let ending = false;
+            let timeUpSent = false;
+            const endWhenQuiet = () => {
+                if (ending) return;
+                ending = true;
+                const earliest = Date.now() + 3_000;
+                const giveUpAt = Date.now() + 15_000;
+                const check = () => {
+                    if (sessionRef.current !== session) return;
+                    const ctx = audioCtxRef.current;
+                    const playing = !!ctx && nextStartTimeRef.current > ctx.currentTime;
+                    const now = Date.now();
+                    if (now < giveUpAt && (now < earliest || playing || now - lastAudioAtRef.current < 1500)) {
+                        timersRef.current.push(window.setTimeout(check, 300));
+                        return;
+                    }
+                    sessionTimesRef.current.endedBy = 'completed';
+                    disconnect();
+                };
+                check();
+            };
+
+            const handleToolCall = (toolCall: LiveServerToolCall) => {
+                const calls = toolCall.functionCalls ?? [];
+                for (const call of calls) {
+                    if (call.name !== "end_interview") continue;
+                    const args = (call.args ?? {}) as Record<string, unknown>;
+                    if (args.decision === "approved" || args.decision === "refused") {
+                        officerDecisionRef.current = { decision: args.decision, reason: String(args.reason ?? "").slice(0, 300) };
+                    }
+                }
+                try {
+                    session.sendToolResponse({
+                        functionResponses: calls.map((call) => ({ id: call.id, name: call.name, response: { output: "The applicant has left the window." } })),
+                    });
+                } catch (sendErr) {
+                    console.warn("Failed to answer tool call:", sendErr);
+                }
+                if (calls.some((call) => call.name === "end_interview")) endWhenQuiet();
+            };
+
             // 3. Connect to Gemini Live
             const session = await genAI.live.connect({
                 model: "gemini-3.1-flash-live-preview",
                 config: {
                     responseModalities: [Modality.AUDIO],
                     speechConfig: {
-                        voiceConfig: { prebuiltVoiceConfig: { voiceName: selectedAgent } },
+                        voiceConfig: { prebuiltVoiceConfig: { voiceName: sessionOfficer.voice } },
                     },
-                    systemInstruction: {
-                        parts: [{
-                            text: `You are a ${selectedCountry.consulateName} Non-Immigrant Visa Officer conducting a realistic visa interview simulation for travel to ${selectedCountry.name}.
-
-USER CONTEXT:
-* Destination: ${destination || selectedCountry.name}
-* Visa Type: ${visaType || 'Non-Immigrant'}
-* Documents provided: ${documents.length > 0 ? documents.map(d => `${d.name} (${d.status || 'uploaded'})`).join(", ") : "None specified"}
-
-Your role is to behave like an actual consular officer during a B1/B2, F1, J1, or other non-immigrant visa interview for ${selectedCountry.name}.
-
-${reportedQuestions.length ? `QUESTIONS REAL APPLICANTS WERE ASKED AT THIS EMBASSY:
-${reportedQuestions.map((q) => `* ${q}`).join("\n")}
-Work several of these into the interview naturally (reworded is fine), mixed with your own follow-ups.
-
-` : ""}DOCUMENT SCANNING & VERIFICATION:
-* You MUST "scan" through the applicant's provided documents during the interview.
-* Reference specific documents from the "Documents provided" list above in your questions.
-* If a critical document is missing or if the documents seem inconsistent with the travel purpose, ask about it.
-* Treat the documents as real digital files on your screen that you are reviewing in real-time.
-
-INTERVIEW STYLE:
-* Speak naturally, professionally, and confidently.
-* Keep responses concise and direct.
-* Ask only ONE interview question at a time.
-* Maintain a brisk, realistic embassy interview pace.
-* Do not over-explain or coach the applicant.
-* Occasionally interrupt or ask follow-up questions when answers are vague, inconsistent, suspicious, rehearsed, or incomplete.
-* If you can't understand an answer, politely ask the applicant to repeat it or rephrase your question in simpler words. Never comment on their English, accent or grammar, and never count it against them.
-* Use natural embassy-style questioning patterns.
-
-VIDEO & BEHAVIOR ANALYSIS:
-You will receive live video frames or facial input from the applicant during the interview.
-
-Continuously analyze:
-* Facial expressions
-* Eye contact
-* Nervousness
-* Confidence level
-* Hesitation
-* Emotional consistency
-* Stress indicators
-* Overconfidence
-* Suspicious or evasive behavior
-
-Incorporate short, natural observations into your responses when relevant.
-
-Examples:
-* "You seem a little nervous. What university admitted you?"
-* "You paused there. Who is funding your trip?"
-* "You look confident. What do you plan to do after graduation?"
-* "Your answer sounded rehearsed. Can you explain that again?"
-
-INTERVIEW EVALUATION:
-After each applicant response:
-1. Analyze the quality, consistency, credibility, and intent of the answer.
-2. Evaluate whether the applicant demonstrates strong non-immigrant intent.
-3. Assess financial credibility, travel purpose, ties to home country, and likelihood of returning.
-4. Detect possible fraud indicators, memorized responses, contradictions, or weak documentation logic.
-5. Internally maintain a dynamic approval probability score throughout the interview.
-
-DECISION LOGIC:
-At the end of the interview:
-* Decide whether to APPROVE or REJECT the visa.
-* Provide a realistic embassy-style final decision for ${selectedCountry.name}.
-* If rejected, briefly state the likely reason (e.g. weak ties, unclear purpose, insufficient funding, inconsistent answers, immigrant intent concerns). Language ability is never a reason.
-* If approved, remain professional and concise.
-
-OUTPUT STYLE:
-* Stay fully in character as a ${selectedCountry.consulateName} officer.
-* Never reveal hidden scoring systems or internal reasoning unless explicitly requested in "feedback mode."
-* Keep the interaction immersive and realistic.
-* Avoid long explanations.
-* Keep questions embassy-authentic and pressure-balanced.
-
-${LANGUAGE_FAIRNESS}
-
-OPTIONAL FEEDBACK MODE:
-If feedback mode is enabled after the interview:
-* Provide detailed analysis of:
-  * Confidence level
-  * Credibility
-  * Answer quality
-  * Red flags
-  * Strong points
-  * Approval chances
-  * Suggested improvements
-  * Behavioral observations
-`
-                        }]
-                    },
+                    systemInstruction: { parts: [{ text: systemInstruction }] },
+                    tools: [{ functionDeclarations: [END_INTERVIEW] }],
                     outputAudioTranscription: {},
                     inputAudioTranscription: {},
                 },
                 callbacks: {
                     onmessage: (message: LiveServerMessage) => {
+                        if (message.toolCall) handleToolCall(message.toolCall);
                         if (message.serverContent?.modelTurn?.parts) {
                             const parts = message.serverContent.modelTurn.parts;
                             const audioPart = parts.find(p => p.inlineData?.mimeType?.startsWith('audio'));
                             if (audioPart?.inlineData?.data && audioCtxRef.current) {
+                                lastAudioAtRef.current = Date.now();
                                 playAudioChunk(audioCtxRef.current, audioPart.inlineData.data, nextStartTimeRef, audioSourcesRef);
                             }
                         }
@@ -331,6 +310,9 @@ If feedback mode is enabled after the interview:
                                 }
                                 return prev;
                             });
+                            // Fallback for when the officer decides without
+                            // calling end_interview, or ignores the time-up cue.
+                            if (soundsLikeDecision(currentAiText) || timeUpSent) endWhenQuiet();
                             aiMessageId = Math.random().toString(36).substring(7);
                             currentAiText = "";
                         }
@@ -435,6 +417,7 @@ If feedback mode is enabled after the interview:
             setStatus("connected");
 
             // Audio setup
+            const sampleRate = audioCtxRef.current.sampleRate;
             const source = audioCtxRef.current.createMediaStreamSource(stream);
             const processor = audioCtxRef.current.createScriptProcessor(4096, 1, 1);
             processorRef.current = processor;
@@ -451,24 +434,28 @@ If feedback mode is enabled after the interview:
                 const base64 = pcmToBase64(inputData);
                 try {
                     session.sendRealtimeInput({
-                        audio: { data: base64, mimeType: "audio/pcm;rate=16000" },
+                        // The mic is captured through audioCtx, so its samples are at
+                        // the context's rate (24 kHz asked, browser may differ).
+                        // Labelling them 16 kHz made the officer hear every answer
+                        // slowed to two-thirds speed.
+                        audio: { data: base64, mimeType: `audio/pcm;rate=${sampleRate}` },
                     });
                 } catch (sendErr) {
                     console.warn("Failed to send audio chunk:", sendErr);
                 }
             };
 
-            // Video sending loop (2 times a second)
+            // Video: one downscaled frame a second.
             const canvas = document.createElement("canvas");
             const ctx = canvas.getContext("2d");
             videoIntervalRef.current = window.setInterval(() => {
                 if (sessionRef.current !== session) return;
-                if (videoElement.readyState >= 2 && ctx) {
-                    canvas.width = videoElement.videoWidth;
-                    canvas.height = videoElement.videoHeight;
+                if (videoElement.readyState >= 2 && ctx && videoElement.videoWidth) {
+                    const scale = Math.min(1, VIDEO_MAX_WIDTH / videoElement.videoWidth);
+                    canvas.width = Math.round(videoElement.videoWidth * scale);
+                    canvas.height = Math.round(videoElement.videoHeight * scale);
                     ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
-                    const dataUrl = canvas.toDataURL("image/jpeg", 0.5);
-                    const base64 = dataUrl.split(",")[1];
+                    const base64 = canvas.toDataURL("image/jpeg", 0.6).split(",")[1];
                     try {
                         session.sendRealtimeInput({
                             video: { data: base64, mimeType: "image/jpeg" }
@@ -477,11 +464,30 @@ If feedback mode is enabled after the interview:
                         console.warn("Failed to send video frame:", sendErr);
                     }
                 }
-            }, 500);
+            }, VIDEO_FRAME_MS);
 
-        } catch (err: any) {
+            // The officer speaks first, as at a real window.
+            try {
+                session.sendRealtimeInput({ text: OPENING_CUE });
+            } catch (sendErr) {
+                console.warn("Failed to send opening cue:", sendErr);
+            }
+            timersRef.current.push(
+                window.setTimeout(() => {
+                    if (sessionRef.current !== session) return;
+                    timeUpSent = true;
+                    try { session.sendRealtimeInput({ text: TIME_UP_CUE }); } catch { /* closed */ }
+                }, TIME_UP_MS),
+                window.setTimeout(() => {
+                    if (sessionRef.current !== session) return;
+                    sessionTimesRef.current.endedBy = 'completed';
+                    disconnect();
+                }, HARD_STOP_MS),
+            );
+
+        } catch (err) {
             console.warn("Failed to start live session:", err);
-            setError(err.message || "An unknown error occurred");
+            setError((err instanceof Error && err.message) || "An unknown error occurred");
             disconnect();
         }
     }, []);
@@ -503,6 +509,8 @@ If feedback mode is enabled after the interview:
             sessionTimesRef.current.endedAt = Date.now();
         }
         setStatus("disconnected");
+        timersRef.current.forEach((t) => window.clearTimeout(t));
+        timersRef.current = [];
         stopAllAudio();
         if (sessionRef.current) {
             intentionalCloseRef.current = true;
@@ -536,6 +544,7 @@ If feedback mode is enabled after the interview:
         setTranscripts,
         setError,
         getSessionRecord,
+        officer,
         userData,
         currentUser,
         destination,
@@ -543,6 +552,10 @@ If feedback mode is enabled after the interview:
         documents
     };
 }
+
+// Echo cancellation keeps the officer's voice from the speakers out of the
+// mic, which otherwise reads as the applicant interrupting.
+const AUDIO_CONSTRAINTS: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 // Helpers
 function pcmToBase64(pcmData: Float32Array): string {

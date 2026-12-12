@@ -6,6 +6,10 @@ import { checkRateLimit } from "@/lib/ratelimit";
 import { deductTokensAdmin, refundTokensAdmin } from "@/lib/tokensAdmin";
 import { buildEloraInstruction } from "@/lib/eloraContext";
 import { PREMIUM_PLAN_IDS } from "@/lib/billing/plans";
+import { getCountryByName } from "@/components/countries";
+import { getRequiredDocuments } from "@/utils/documentConfig";
+import { getApprovedQuestions } from "@/lib/interviewQuestions";
+import { buildApplicationFile, buildConsularInstruction, pickOfficer, type ApplicantRecord, type Officer } from "@/lib/consularInterview";
 
 // Every purpose the client can request maps to a fixed model + policy here.
 // The client only ever sends `purpose` — never a model or a charge flag —
@@ -33,6 +37,36 @@ const PURPOSES = {
 } as const;
 
 type Purpose = keyof typeof PURPOSES;
+
+// The consular officer's persona and prompt, built from the applicant's saved
+// profile (lib/consularInterview.ts). Throws a user-facing message when the
+// profile can't support an interview, before anything is charged.
+async function prepareConsularInterview(userData: FirebaseFirestore.DocumentData | undefined) {
+    const onboarding = (userData?.onboarding ?? {}) as Record<string, unknown>;
+    const destination = typeof onboarding.destination === "string" ? onboarding.destination : "";
+    const country = getCountryByName(destination);
+    if (!country) throw new Error("Set your destination country on your profile to start an interview.");
+    if (!country.requiresInterview) {
+        throw new Error(`${country.name} does not require an interview for your visa category.`);
+    }
+    const visaType = typeof onboarding.visaType === "string" ? onboarding.visaType : "";
+
+    const required = getRequiredDocuments(visaType);
+    const uploaded = (userData?.documents ?? {}) as Record<string, unknown>;
+    const applicationFile = buildApplicationFile(userData as ApplicantRecord, {
+        onFile: required.filter((d) => uploaded[d.key]).map((d) => d.title),
+        missing: required.filter((d) => !uploaded[d.key]).map((d) => d.title),
+    });
+
+    // Optional: the interview runs without the question bank if it fails.
+    const reportedQuestions = await getApprovedQuestions(country.name, visaType).catch(() => [] as string[]);
+
+    const officer = pickOfficer();
+    return {
+        officer,
+        systemInstruction: buildConsularInstruction({ country, visaType, officer, applicationFile, reportedQuestions }),
+    };
+}
 
 export async function POST(req: NextRequest) {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -67,9 +101,10 @@ export async function POST(req: NextRequest) {
     }
 
     let userData: FirebaseFirestore.DocumentData | undefined;
+    if (policy.requiredPlan || purpose === "consular_interview") {
+        userData = (await db.collection("users").doc(uid).get()).data();
+    }
     if (policy.requiredPlan) {
-        const userSnap = await db.collection("users").doc(uid).get();
-        userData = userSnap.data();
         const planId = userData?.planId;
         if (!planId || !policy.requiredPlan.includes(planId)) {
             return NextResponse.json(
@@ -79,12 +114,21 @@ export async function POST(req: NextRequest) {
         }
     }
 
+    let consular: { officer: Officer; systemInstruction: string } | undefined;
+    if (purpose === "consular_interview") {
+        try {
+            consular = await prepareConsularInterview(userData);
+        } catch (err) {
+            return NextResponse.json({ error: err instanceof Error ? err.message : "Could not prepare the interview" }, { status: 400 });
+        }
+    }
+
     if (policy.chargeUpfront > 0) {
         try {
             await deductTokensAdmin(uid, policy.chargeUpfront);
-        } catch (err: any) {
+        } catch (err) {
             return NextResponse.json(
-                { error: err?.message || "Unable to deduct tokens" },
+                { error: (err instanceof Error && err.message) || "Unable to deduct tokens" },
                 { status: 402 },
             );
         }
@@ -116,11 +160,12 @@ export async function POST(req: NextRequest) {
 
         // The voice assistant gets the same server-built, profile-aware
         // instruction as text chat; the interview purposes set their own.
+        // The consular officer's comes from prepareConsularInterview above.
         const systemInstruction = purpose === "assistant_voice"
             ? await buildEloraInstruction(uid, "voice", userData)
-            : undefined;
+            : consular?.systemInstruction;
 
-        return NextResponse.json({ token: authToken.name, systemInstruction });
+        return NextResponse.json({ token: authToken.name, systemInstruction, officer: consular?.officer });
     } catch (err) {
         if (policy.chargeUpfront > 0) {
             await refundTokensAdmin(uid, policy.chargeUpfront).catch(() => {});
