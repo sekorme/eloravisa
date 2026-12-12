@@ -25,7 +25,7 @@ export function AIToolCard({ id, icon: Icon, title, eyebrow, description, cta, h
   }
 
   return (
-    <article ref={ref} onPointerMove={illuminate} className={cn(styles.card, dark && styles.darkCard, className)} data-visible={inView && enabled} aria-labelledby={`${id}-title`}>
+    <article id={`tool-${id}`} ref={ref} onPointerMove={illuminate} className={cn(styles.card, dark && styles.darkCard, className)} data-visible={inView && enabled} aria-labelledby={`${id}-title`}>
       <div className={styles.cardLight} aria-hidden="true" />
       <div className="relative">
         <div className={styles.cardEyebrow}><Icon className="h-4 w-4" aria-hidden="true" />{eyebrow ?? title}</div>

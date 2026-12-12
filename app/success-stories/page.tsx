@@ -5,6 +5,7 @@ import { MarketingPageShell } from "@/components/landing/MarketingPageShell"
 import { Testimonial } from "@/components/landing/Testimonial"
 import { TrustSection } from "@/components/landing/TrustSection"
 import { getApprovedTestimonials } from "@/lib/testimonials"
+import { StoryTicker } from "@/components/landing/hero/StoryTicker"
 
 // Approved applicant stories change rarely; refresh hourly.
 export const revalidate = 3600
@@ -21,6 +22,9 @@ export default async function SuccessStoriesPage() {
       eyebrow="Applicant experiences"
       title="Stories from applicants who prepared with Elora."
       description="Learn how applicants used Elora Visa tools to organize their documents, understand the process and prepare with greater confidence."
+      heroImage="/heroes/success-stories.png"
+      heroFeature={stories.length > 0 ? <StoryTicker stories={stories} /> : undefined}
+      heroFeaturePlacement="aside"
     >
       {stories.length > 0 && (
         // Same scene, type and card styles as the homepage "Voices" section,

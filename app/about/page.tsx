@@ -20,11 +20,13 @@ export default function AboutPage() {
     <MarketingPageShell
       eyebrow="Why Elora Visa exists"
       title="Visa preparation should feel clear, not hidden behind a black box."
+      heroImage="/heroes/about.png"
+      heroEffect="lens"
       description="Elora Visa was built to give applicants practical knowledge, intelligent preparation tools and the confidence to remain in control of their own journey."
     >
       <section className="px-4 py-20 md:px-6 md:py-28">
         <div className="container mx-auto grid items-center gap-12 lg:grid-cols-2">
-          <div className="relative aspect-[4/5] overflow-hidden rounded-3xl bg-slate-100 dark:bg-slate-900">
+          <div className="relative aspect-[4/5] overflow-hidden rounded-3xl bg-lp-sky">
             <Image src="/IMG_9093.jpg" alt="The Elora Visa founder" fill className="object-cover" sizes="(max-width: 1024px) 100vw, 50vw" />
           </div>
           <div>
@@ -35,7 +37,7 @@ export default function AboutPage() {
           </div>
         </div>
       </section>
-      <section className="bg-slate-50 px-4 py-20 dark:bg-slate-950 md:px-6 md:py-28">
+      <section className="bg-lp-sky-2 px-4 py-20 md:px-6 md:py-28">
         <div className="container mx-auto grid gap-5 md:grid-cols-2 lg:grid-cols-4">
           {PRINCIPLES.map((principle) => (
             <article key={principle.title} className="rounded-3xl border border-border bg-background p-6">

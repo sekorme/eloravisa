@@ -3,7 +3,8 @@ import Link from "next/link"
 import { notFound } from "next/navigation"
 import { Building2, Clock, ExternalLink, FileCheck2, Lightbulb, Receipt, Wallet } from "lucide-react"
 import { MarketingPageShell } from "@/components/landing/MarketingPageShell"
-import { getPublishedRequirement } from "@/lib/countryRequirementsServer"
+import { getPublishedRequirement, listPublishedRequirements } from "@/lib/countryRequirementsServer"
+import { DestinationTag } from "@/components/landing/hero/DestinationTag"
 
 export const revalidate = 3600
 
@@ -48,13 +49,30 @@ export default async function RequirementPage({ params }: Props) {
   const entry = await getPublishedRequirement((await params).slug)
   if (!entry) notFound()
 
+  // Other published guides for the same country, for the hero card. Purely
+  // navigational, so a failed read just leaves them out.
+  const siblings = (await listPublishedRequirements().catch(() => []))
+    .filter((e) => e.country === entry.country && e.slug !== entry.slug)
+    .map((e) => ({ slug: e.slug, visaType: e.visaType }))
+
   return (
     <MarketingPageShell
       eyebrow={`${entry.country} · ${entry.visaType} visa`}
       title={`${entry.country} ${entry.visaType.toLowerCase()} visa requirements`}
       description={entry.summary || "What to prepare, what it costs, and where to apply."}
+      heroImage="/heroes/visa-requirements.png"
+      heroFeature={
+        <DestinationTag
+          country={entry.country}
+          visaType={entry.visaType}
+          processingTime={entry.processingTime || undefined}
+          validity={entry.validity || undefined}
+          siblings={siblings}
+        />
+      }
+      heroFeaturePlacement="aside"
     >
-      <div className="bg-slate-50 px-4 py-16 dark:bg-slate-950 md:px-6 md:py-24">
+      <div className="bg-lp-sky-2 px-4 py-16 md:px-6 md:py-24">
         <div className="container mx-auto grid gap-6 lg:grid-cols-3">
           <div className="space-y-6 lg:col-span-2">
             {entry.documents.length > 0 && (

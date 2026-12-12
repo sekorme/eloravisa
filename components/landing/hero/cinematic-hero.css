@@ -1,0 +1,879 @@
+/* ==========================================================================
+   Cinematic hero — the opening shot of every public marketing page.
+   --------------------------------------------------------------------------
+   One full-bleed still per page, graded in the brand navy green, with depth
+   (pointer parallax across three layers), a slow drift, and one interactive
+   moment that belongs to that page.
+
+   HOW IT IS DRIVEN
+   `CinematicHero` writes a handful of custom properties on the root and CSS
+   does the rest, so nothing here re-renders React while the pointer moves:
+
+     --ch-mx / --ch-my   pointer position inside the hero (px once live)
+     --ch-px / --ch-py   the same, normalised to -1..1 for parallax
+     --ch-scroll         0..1 as the hero scrolls out of view
+     --ch-bearing        compass needle angle (visa guidance only)
+
+   EVERYTHING IS VISIBLE WITHOUT JAVASCRIPT OR ANIMATION
+   Base styles are the finished frame. Entrances are `from`-only keyframes
+   behind `prefers-reduced-motion: no-preference`, so a blocked script, a
+   stripped animation or a reduced-motion visitor all get the complete hero.
+
+   Colours are the brand ramp from `elora-home.css` (`--eh-*`), which is in
+   scope because the hero always renders inside `SiteChrome`.
+   ========================================================================== */
+
+.ch-hero {
+    --ch-mx: 72%;
+    /* Phones: the point of interest rests above the copy, not on it. */
+    --ch-my: 21%;
+    --ch-px: 0;
+    --ch-py: 0;
+    --ch-scroll: 0;
+    --ch-bearing: 32deg;
+    /* The brand curtain (Preloader) leaves at ~1.65s; the shot opens under it. */
+    --ch-in: 1750ms;
+    --ch-ink: #EAF4EF;
+    --ch-ink-muted: rgb(234 244 239 / 0.78);
+    --ch-ink-subtle: rgb(234 244 239 / 0.6);
+    --ch-line: rgb(255 255 255 / 0.18);
+    --ch-glass: rgb(5 19 15 / 0.5);
+
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: flex-end;
+    overflow: hidden;
+    min-height: min(92svh, 46rem);
+    padding-block: 7.5rem 3rem;
+    /* The fallback: a hero with no image yet still reads as deliberate. */
+    background: var(--eh-ng-900, #08201A);
+    color: var(--ch-ink);
+}
+
+@media (min-width: 768px) {
+    .ch-hero {
+        --ch-my: 44%;
+        min-height: min(94svh, 56rem);
+        padding-block: 9.5rem 4.5rem;
+    }
+}
+
+/* ----------------------------------------------------------------- stage */
+
+.ch-stage {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.ch-stage > * {
+    position: absolute;
+    inset: 0;
+}
+
+/* Fallback art — emerald light from the upper right, a warm gold ember low on
+   the right, falling into near-black. Sits under the photograph, so it is
+   also what shows while the image is still arriving. */
+.ch-fallback {
+    background:
+        radial-gradient(58% 62% at 78% 34%, rgb(46 155 114 / 0.42), transparent 70%),
+        radial-gradient(34% 40% at 90% 82%, rgb(212 175 55 / 0.16), transparent 72%),
+        radial-gradient(90% 80% at 12% 100%, rgb(5 19 15 / 0.9), transparent 70%),
+        linear-gradient(160deg, #0C2B24 0%, #08201A 45%, #05130F 100%);
+}
+
+/* Three nested layers, one transform each, so scroll, pointer and drift never
+   fight over the same property. */
+.ch-plate {
+    transform: scale(calc(1 + var(--ch-scroll) * 0.1));
+    transform-origin: 60% 40%;
+}
+
+.ch-plate > .ch-parallax,
+.ch-parallax > .ch-drift {
+    position: absolute;
+    inset: 0;
+}
+
+.ch-parallax {
+    /* Overscan so the parallax and drift never expose an edge. */
+    inset: -3% !important;
+}
+
+.ch-img {
+    object-fit: cover;
+    object-position: var(--ch-focus, 62% 50%);
+    /* The grade: pull the still toward the brand's navy-green shadows. */
+    filter: saturate(0.92) contrast(1.06) brightness(0.9);
+}
+
+/* The colour grade: every still, whatever its own palette, is pulled toward
+   the brand navy green so nine different photographs read as one film. */
+.ch-tint {
+    background: linear-gradient(120deg, #0C2B24, #123A30 60%, #1A4C3F);
+    mix-blend-mode: color;
+    opacity: 0.34;
+}
+
+/* Legibility + film grade. Left third stays dark for the headline; the bottom
+   falls to near-black so the hero lands cleanly on the next section. */
+.ch-grade {
+    /* Phones: the copy runs the full height of the frame, so the whole still
+       is held down rather than just one side of it. */
+    background:
+        linear-gradient(to top, rgb(5 19 15 / 0.97) 0%, rgb(5 19 15 / 0.8) 40%, rgb(8 32 26 / 0.58) 72%, rgb(5 19 15 / 0.7) 100%);
+}
+
+@media (min-width: 900px) {
+    .ch-grade {
+        background:
+            linear-gradient(to right, rgb(5 19 15 / 0.94) 0%, rgb(8 32 26 / 0.8) 36%, rgb(8 32 26 / 0.3) 64%, transparent 84%),
+            linear-gradient(to top, rgb(5 19 15 / 0.9) 0%, rgb(5 19 15 / 0.25) 30%, transparent 55%, rgb(5 19 15 / 0.42) 100%),
+            radial-gradient(120% 95% at 68% 45%, transparent 45%, rgb(5 19 15 / 0.6) 100%);
+    }
+}
+
+/* Foreground depth: out-of-focus emerald and gold light, nearer the lens than
+   the photograph, so it travels further against the pointer. */
+.ch-glints {
+    inset: -6% !important;
+    background:
+        radial-gradient(circle at 58% 24%, rgb(143 205 175 / 0.2) 0, transparent 5.5%),
+        radial-gradient(circle at 84% 62%, rgb(212 175 55 / 0.2) 0, transparent 4%),
+        radial-gradient(circle at 72% 82%, rgb(93 191 149 / 0.14) 0, transparent 7%),
+        radial-gradient(circle at 93% 20%, rgb(228 206 133 / 0.14) 0, transparent 3%),
+        radial-gradient(circle at 44% 70%, rgb(93 191 149 / 0.08) 0, transparent 6%);
+    mix-blend-mode: screen;
+}
+
+/* Film grain. Static on purpose: animated grain keeps the compositor awake for
+   as long as the page is open, which a phone on battery pays for. */
+.ch-grain {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 220px 220px;
+    opacity: 0.11;
+    mix-blend-mode: overlay;
+}
+
+/* Scroll-linked exit: the shot darkens as it leaves. */
+.ch-dim {
+    background: #05130F;
+    opacity: calc(var(--ch-scroll) * 0.72);
+}
+
+/* Letterbox bars. Retracted by default; they only exist as an opening move. */
+.ch-bar {
+    inset: auto 0 !important;
+    height: 11svh;
+    background: #05130F;
+    transform: scaleY(0);
+}
+.ch-bar[data-edge="top"] { top: 0 !important; transform-origin: top; }
+.ch-bar[data-edge="bottom"] { bottom: 0 !important; transform-origin: bottom; }
+
+/* A gold hairline closes the frame. */
+.ch-hero::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 1px;
+    background: linear-gradient(to right, transparent, rgb(212 175 55 / 0.55) 30%, rgb(93 191 149 / 0.45) 70%, transparent);
+}
+
+/* --------------------------------------------------------------- content */
+
+.ch-content {
+    display: grid;
+    gap: 2rem;
+    width: 100%;
+    max-width: 84rem;
+    margin-inline: auto;
+    padding-inline: var(--eh-gutter, 1.25rem);
+}
+
+.ch-copy { min-width: 0; }
+
+.ch-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0 0 1.25rem;
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 0.75rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--eh-green-300, #8FCDAF);
+}
+.ch-eyebrow::before {
+    content: "";
+    flex: none;
+    width: 2rem;
+    height: 1px;
+    background: var(--eh-gold-400, #D4AF37);
+}
+
+.ch-title {
+    margin: 0;
+    max-width: 52rem;
+    font-family: var(--eh-font-display, Georgia, serif);
+    font-weight: 400;
+    font-size: clamp(2.25rem, 1.35rem + 4vw, 4.5rem);
+    line-height: 1.04;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+    font-variation-settings: "opsz" 120, "SOFT" 0, "WONK" 0;
+    color: #fff;
+    text-shadow: 0 2px 30px rgb(5 19 15 / 0.55);
+}
+
+/* Each word rises out of its own hard edge. The mask needs room for
+   descenders and for Fraunces' tall ascenders, hence the padding/negative
+   margin pair. */
+.ch-word {
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: top;
+    padding: 0.08em 0 0.16em;
+    margin: -0.08em 0 -0.16em;
+}
+.ch-word-in { display: inline-block; }
+
+.ch-desc {
+    margin: 1.5rem 0 0;
+    max-width: 38rem;
+    font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
+    line-height: 1.6;
+    color: var(--ch-ink-muted);
+}
+
+.ch-slot { min-width: 0; }
+
+@media (min-width: 1024px) {
+    .ch-content[data-placement="aside"] {
+        grid-template-columns: minmax(0, 1.3fr) minmax(19rem, 0.7fr);
+        align-items: end;
+        gap: 3.5rem;
+    }
+    .ch-content[data-placement="aside"] .ch-title {
+        font-size: clamp(2.5rem, 1.2rem + 3.2vw, 4rem);
+    }
+}
+
+/* ------------------------------------------------------- shared controls */
+
+.ch-feature { margin: 0; }
+
+.ch-feature-label {
+    margin: 0 0 0.75rem;
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 0.6875rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ch-ink-subtle);
+}
+
+.ch-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* Phones: one swipeable row rather than three wrapped ones, so the hero keeps
+   its height. Bleeds to the screen edge; padding keeps focus rings unclipped. */
+@media (max-width: 639px) {
+    .ch-chips[data-scroll="true"] {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        margin: -0.375rem calc(var(--eh-gutter, 1.25rem) * -1);
+        padding: 0.375rem var(--eh-gutter, 1.25rem);
+        scroll-snap-type: x proximity;
+        scroll-padding-inline: var(--eh-gutter, 1.25rem);
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+    .ch-chips[data-scroll="true"]::-webkit-scrollbar { display: none; }
+    .ch-chips[data-scroll="true"] > li { flex: none; scroll-snap-align: start; }
+}
+
+.ch-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 999px;
+    background: var(--ch-glass);
+    -webkit-backdrop-filter: blur(10px) saturate(1.3);
+    backdrop-filter: blur(10px) saturate(1.3);
+    color: var(--ch-ink);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+    transition: border-color 240ms ease, background-color 240ms ease, color 240ms ease, transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ch-chip::before {
+    content: "";
+    flex: none;
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 50%;
+    background: var(--eh-green-400, #5DBF95);
+    transition: background-color 240ms ease, box-shadow 240ms ease;
+}
+@media (hover: hover) {
+    .ch-chip:hover {
+        border-color: rgb(143 205 175 / 0.7);
+        background: rgb(18 58 48 / 0.72);
+        transform: translate3d(0, -2px, 0);
+    }
+}
+.ch-chip[aria-pressed="true"],
+.ch-chip[aria-current="true"] {
+    border-color: var(--eh-gold-400, #D4AF37);
+    background: rgb(18 58 48 / 0.82);
+    color: #fff;
+}
+.ch-chip[aria-pressed="true"]::before,
+.ch-chip[aria-current="true"]::before {
+    background: var(--eh-gold-400, #D4AF37);
+    box-shadow: 0 0 0 4px rgb(212 175 55 / 0.22);
+}
+
+.ch-hero :is(a, button):focus-visible {
+    outline: 2px solid var(--eh-gold-300, #E4CE85);
+    outline-offset: 3px;
+}
+
+.ch-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+    color: var(--eh-green-200, #BFE2D1);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-color: rgb(191 226 209 / 0.4);
+    text-underline-offset: 0.3em;
+    transition: color 240ms ease, text-decoration-color 240ms ease;
+}
+@media (hover: hover) {
+    .ch-link:hover { color: #fff; text-decoration-color: var(--eh-gold-400, #D4AF37); }
+}
+
+.ch-panel {
+    border: 1px solid var(--ch-line);
+    border-radius: 1.25rem;
+    background: var(--ch-glass);
+    -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    backdrop-filter: blur(14px) saturate(1.3);
+    box-shadow: 0 24px 60px -30px rgb(0 0 0 / 0.7);
+}
+
+/* ------------------------------------------------ about: the clarity lens */
+
+/* The frame starts out of focus; the lens is the only sharp part of it. */
+.ch-hero[data-effect="lens"] .ch-plate .ch-img {
+    filter: blur(14px) saturate(0.7) brightness(0.72);
+    transition: filter 900ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ch-hero[data-effect="lens"][data-focused="true"] .ch-plate .ch-img {
+    filter: saturate(0.95) contrast(1.06) brightness(0.92);
+}
+
+.ch-lens-sharp {
+    -webkit-mask-image: radial-gradient(circle clamp(6.5rem, 15vw, 12.5rem) at var(--ch-mx) var(--ch-my), #000 62%, transparent 100%);
+    mask-image: radial-gradient(circle clamp(6.5rem, 15vw, 12.5rem) at var(--ch-mx) var(--ch-my), #000 62%, transparent 100%);
+    transition: opacity 600ms ease;
+}
+.ch-lens-sharp > .ch-plate { position: absolute; inset: 0; }
+/* Inside the lens the image is graded brighter than the rest of the frame. */
+.ch-hero[data-effect="lens"] .ch-lens-sharp .ch-img {
+    filter: saturate(1.02) contrast(1.08) brightness(1.02);
+}
+/* No photograph yet: the lens still works, as a pool of light on the fallback. */
+.ch-lens-glow {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 70% 40%, rgb(93 191 149 / 0.5), rgb(46 155 114 / 0.28) 40%, rgb(18 58 48 / 0.5) 100%);
+}
+.ch-hero[data-focused="true"] .ch-lens-sharp { opacity: 0; }
+
+.ch-lens-ring {
+    transform: translate3d(var(--ch-mx), var(--ch-my), 0);
+    transition: opacity 600ms ease;
+}
+.ch-lens-ring::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: calc(clamp(6.5rem, 15vw, 12.5rem) * 1.72);
+    aspect-ratio: 1;
+    border: 1px solid rgb(228 206 133 / 0.6);
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgb(5 19 15 / 0.4), 0 0 60px -6px rgb(93 191 149 / 0.5), inset 0 0 40px -10px rgb(255 255 255 / 0.25);
+    transform: translate(-50%, -50%);
+}
+.ch-hero[data-focused="true"] .ch-lens-ring { opacity: 0; }
+
+.ch-lens-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+}
+.ch-hint {
+    margin: 0;
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 0.6875rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ch-ink-subtle);
+}
+
+/* ------------------------------------------- ai tools: the scanning beam */
+
+.ch-beam { transform: translate3d(var(--ch-mx), 0, 0); }
+/* Phones: the copy fills the lower frame, so the beam reads the top of the
+   still and fades out before it reaches the words. */
+@media (max-width: 899px) {
+    .ch-beam {
+        -webkit-mask-image: linear-gradient(to bottom, #000 22%, transparent 52%);
+        mask-image: linear-gradient(to bottom, #000 22%, transparent 52%);
+    }
+}
+.ch-beam::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 -1px;
+    width: 2px;
+    background: linear-gradient(to bottom, transparent 0%, #5DBF95 18%, #DFF0E7 50%, #5DBF95 82%, transparent 100%);
+    box-shadow: 0 0 28px 5px rgb(93 191 149 / 0.5), 0 0 90px 18px rgb(46 155 114 / 0.25);
+}
+/* The light it leaves behind on the page it has just read. */
+.ch-beam::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 -11rem;
+    width: 11rem;
+    background: linear-gradient(to right, transparent, rgb(93 191 149 / 0.13));
+}
+
+/* ------------------------------------------ visa guidance: the compass */
+
+.ch-compass-wrap { display: grid; }
+.ch-compass {
+    position: absolute;
+    top: 5.25rem;
+    right: 1rem;
+    width: 6.25rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgb(5 19 15 / 0.62) 0%, rgb(5 19 15 / 0.3) 68%, transparent 72%);
+    opacity: 0.92;
+}
+@media (min-width: 900px) {
+    .ch-compass {
+        top: 50%;
+        right: clamp(2rem, 8vw, 9rem);
+        width: clamp(13rem, 21vw, 19rem);
+        margin-top: calc(clamp(13rem, 21vw, 19rem) / -2 + 1.5rem);
+        opacity: 1;
+    }
+}
+.ch-compass svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.ch-compass-needle {
+    transform: rotate(var(--ch-bearing));
+    transform-origin: 100px 100px;
+    transform-box: view-box;
+}
+.ch-compass-sway {
+    transform-origin: 100px 100px;
+    transform-box: view-box;
+}
+.ch-compass text {
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    fill: rgb(234 244 239 / 0.75);
+}
+
+/* ---------------------------------------- how it works: the journey path */
+
+.ch-journey { max-width: 44rem; }
+.ch-journey-track {
+    display: grid;
+    grid-template-columns: repeat(var(--ch-steps, 4), minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.ch-journey-track > li { position: relative; min-width: 0; }
+/* The road between two stages; it turns gold once you have passed it. */
+.ch-journey-track > li + li::before {
+    content: "";
+    position: absolute;
+    top: 1.375rem;
+    right: 50%;
+    width: 100%;
+    height: 1px;
+    background: var(--ch-line);
+    transition: background-color 420ms ease;
+}
+.ch-journey-track > li[data-reached="true"]::before {
+    background: linear-gradient(to right, var(--eh-green-400, #5DBF95), var(--eh-gold-400, #D4AF37));
+}
+.ch-journey-stop {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ch-ink-muted);
+    font: inherit;
+    text-align: center;
+    cursor: pointer;
+}
+.ch-journey-node {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 1px solid var(--ch-line);
+    border-radius: 50%;
+    background: #0A2720;
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 0.75rem;
+    letter-spacing: 0.08em;
+    color: var(--ch-ink);
+    transition: border-color 240ms ease, background-color 240ms ease, color 240ms ease, box-shadow 240ms ease, transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+li[data-reached="true"] > .ch-journey-stop .ch-journey-node {
+    border-color: rgb(93 191 149 / 0.7);
+}
+.ch-journey-stop[aria-pressed="true"] .ch-journey-node {
+    border-color: var(--eh-gold-400, #D4AF37);
+    background: var(--eh-gold-400, #D4AF37);
+    color: #05130F;
+    box-shadow: 0 0 0 6px rgb(212 175 55 / 0.18);
+    transform: scale(1.08);
+}
+.ch-journey-name {
+    display: none;
+    padding-inline: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.3;
+}
+.ch-journey-stop[aria-pressed="true"] .ch-journey-name { color: #fff; }
+@media (min-width: 640px) {
+    .ch-journey-name { display: block; }
+}
+.ch-journey-panel {
+    margin-top: 1.25rem;
+    padding: 1rem 1.25rem;
+    /* Reserved so switching stages never moves the page. */
+    min-height: 8.25rem;
+}
+@media (min-width: 640px) {
+    .ch-journey-panel { min-height: 6.75rem; }
+}
+.ch-journey-panel .ch-journey-title {
+    margin: 0.25rem 0 0.375rem;
+    font-family: var(--eh-font-display, Georgia, serif);
+    font-size: 1.25rem;
+    font-weight: 400;
+    line-height: 1.2;
+    color: #fff;
+}
+.ch-journey-panel p:not(.ch-journey-title, .ch-hint) { margin: 0; font-size: 0.9375rem; line-height: 1.55; color: var(--ch-ink-muted); }
+.ch-journey-panel .ch-hint { font-size: 0.6875rem; color: var(--eh-green-300, #8FCDAF); }
+
+/* ------------------------------------------------ pricing: the vessels */
+
+.ch-vessels-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: end;
+    gap: 0.5rem;
+    padding: 1.25rem 0.75rem 0.75rem;
+}
+.ch-vessel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.625rem;
+    min-width: 0;
+    padding: 0.5rem 0.25rem 0.625rem;
+    border: 1px solid transparent;
+    border-radius: 1rem;
+    background: none;
+    color: var(--ch-ink-muted);
+    font: inherit;
+    cursor: pointer;
+    transition: border-color 240ms ease, background-color 240ms ease, color 240ms ease;
+}
+.ch-vessel svg { display: block; overflow: visible; transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1); }
+.ch-vessel-liquid { transition: opacity 240ms ease; opacity: 0.82; }
+.ch-vessel-glass { stroke: rgb(234 244 239 / 0.55); transition: stroke 240ms ease; }
+.ch-vessel-name { font-size: 0.8125rem; font-weight: 600; line-height: 1.2; color: var(--ch-ink); }
+.ch-vessel-price {
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+    color: var(--ch-ink-subtle);
+}
+@media (hover: hover) {
+    .ch-vessel:hover svg { transform: translate3d(0, -4px, 0); }
+    .ch-vessel:hover .ch-vessel-liquid { opacity: 1; }
+}
+.ch-vessel:focus-visible .ch-vessel-liquid { opacity: 1; }
+.ch-vessel[aria-pressed="true"] {
+    border-color: rgb(212 175 55 / 0.7);
+    background: rgb(18 58 48 / 0.6);
+}
+.ch-vessel[aria-pressed="true"] .ch-vessel-glass { stroke: var(--eh-gold-300, #E4CE85); }
+.ch-vessel[aria-pressed="true"] .ch-vessel-liquid { opacity: 1; }
+.ch-vessels-readout {
+    margin: 0;
+    padding: 0.875rem 1.25rem 1rem;
+    border-top: 1px solid var(--ch-line);
+    min-height: 4.5rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--ch-ink-muted);
+}
+.ch-vessels-readout b { color: #fff; font-weight: 600; }
+
+/* --------------------------------------- success stories: the ticker */
+
+.ch-ticker { padding: 1.25rem 1.25rem 0.75rem; }
+.ch-ticker-quote {
+    margin: 0;
+    /* Reserved so a longer story never pushes the page. */
+    min-height: 8.5rem;
+}
+.ch-ticker-quote blockquote { margin: 0; }
+.ch-ticker-quote blockquote p {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    font-family: var(--eh-font-display, Georgia, serif);
+    font-size: 1.125rem;
+    line-height: 1.4;
+    color: #fff;
+}
+.ch-ticker-quote figcaption {
+    margin-top: 0.75rem;
+    font-size: 0.8125rem;
+    color: var(--ch-ink-muted);
+}
+.ch-ticker-quote figcaption b { color: var(--eh-gold-300, #E4CE85); font-weight: 600; }
+.ch-ticker-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    padding-top: 0.25rem;
+    border-top: 1px solid var(--ch-line);
+}
+.ch-ticker-count {
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 0.6875rem;
+    letter-spacing: 0.14em;
+    color: var(--ch-ink-subtle);
+    font-variant-numeric: tabular-nums;
+}
+.ch-ticker-btns { display: flex; gap: 0.25rem; }
+.ch-icon-btn {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--ch-ink);
+    cursor: pointer;
+    transition: background-color 240ms ease;
+}
+@media (hover: hover) {
+    .ch-icon-btn:hover { background: rgb(255 255 255 / 0.12); }
+}
+
+/* ------------------------------------ visa requirements: destinations */
+
+.ch-dest-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1.25rem;
+    margin-top: 0.875rem;
+    padding: 0.5rem 1.25rem;
+    /* Reserved so switching country never moves the page. */
+    min-height: 3.75rem;
+}
+.ch-dest-panel > p { margin: 0; font-size: 0.875rem; color: var(--ch-ink-muted); }
+.ch-dest-panel > p b { color: #fff; font-weight: 600; }
+.ch-dest-panel ul { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin: 0; padding: 0; list-style: none; }
+
+.ch-tag { padding: 1.5rem; }
+.ch-tag-country {
+    margin: 0.375rem 0 0;
+    font-family: var(--eh-font-display, Georgia, serif);
+    font-size: clamp(1.75rem, 1.4rem + 1.2vw, 2.5rem);
+    font-weight: 400;
+    line-height: 1.05;
+    color: #fff;
+}
+.ch-tag-type {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.625rem 0 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--eh-gold-300, #E4CE85);
+}
+.ch-tag-type::before {
+    content: "";
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 50%;
+    background: var(--eh-gold-400, #D4AF37);
+    box-shadow: 0 0 0 4px rgb(212 175 55 / 0.22);
+}
+.ch-tag dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 1.25rem 0 0;
+    padding-top: 1.25rem;
+    /* A perforation, like the tear line on a boarding pass. */
+    border-top: 1px dashed rgb(255 255 255 / 0.28);
+}
+.ch-tag dt {
+    font-family: var(--eh-font-mono, ui-monospace, monospace);
+    font-size: 0.625rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ch-ink-subtle);
+}
+.ch-tag dd { margin: 0.25rem 0 0; font-size: 0.9375rem; font-weight: 500; line-height: 1.35; color: #fff; }
+.ch-tag-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1.25rem;
+    margin-top: 0.75rem;
+}
+.ch-tag-links > span { font-size: 0.8125rem; color: var(--ch-ink-subtle); }
+
+/* ---------------------------------------------- spotlight (page-level) */
+
+/* The element a hero control just sent you to. Lives outside the hero, so it
+   is deliberately unscoped. */
+[data-ch-spotlight="true"] {
+    scroll-margin-top: 7rem;
+    outline: 2px solid #D4AF37;
+    outline-offset: 6px;
+}
+
+/* ==========================================================================
+   Motion — only for visitors who have not asked for less of it.
+   ========================================================================== */
+
+@media (prefers-reduced-motion: no-preference) {
+    .ch-parallax {
+        transform: translate3d(calc(var(--ch-px) * -14px), calc(var(--ch-py) * -10px), 0);
+    }
+    .ch-glints {
+        transform: translate3d(calc(var(--ch-px) * 30px), calc(var(--ch-py) * 22px), 0);
+    }
+    .ch-compass {
+        translate: calc(var(--ch-px) * 10px) calc(var(--ch-py) * 8px);
+    }
+
+    /* Ken Burns: a slow push in and across, then back. */
+    .ch-drift { animation: ch-drift 34s ease-in-out infinite alternate; }
+    .ch-compass-sway { animation: ch-sway 5.5s ease-in-out infinite alternate; }
+    /* Until the visitor takes over, the beam reads the page on its own. */
+    .ch-hero[data-live="false"] .ch-beam { animation: ch-sweep 8s ease-in-out infinite alternate; }
+
+    /* Nothing animates once the hero has scrolled away. */
+    .ch-hero[data-offscreen="true"] :is(.ch-drift, .ch-compass-sway, .ch-beam) {
+        animation-play-state: paused;
+    }
+
+    .ch-bar { animation: ch-letterbox 1300ms cubic-bezier(0.65, 0, 0.35, 1) var(--ch-in) backwards; }
+    .ch-eyebrow { animation: ch-fade-up 700ms cubic-bezier(0.22, 1, 0.36, 1) var(--ch-in) backwards; }
+    .ch-word-in {
+        animation: ch-rise 950ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--ch-in) + 120ms + var(--ch-i, 0) * 42ms) backwards;
+    }
+    .ch-desc { animation: ch-fade-up 800ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--ch-in) + 620ms) backwards; }
+    .ch-slot { animation: ch-fade-up 800ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--ch-in) + 800ms) backwards; }
+    .ch-compass { animation: ch-fade 1200ms ease calc(var(--ch-in) + 500ms) backwards; }
+    .ch-swap { animation: ch-swap 520ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+    [data-ch-spotlight="true"] { animation: ch-spot 1200ms cubic-bezier(0.16, 1, 0.3, 1) 1; }
+}
+
+@keyframes ch-drift {
+    from { transform: scale(1.02) translate3d(0, 0, 0); }
+    to { transform: scale(1.1) translate3d(-1.6%, -1.2%, 0); }
+}
+@keyframes ch-sway {
+    from { transform: rotate(-2.5deg); }
+    to { transform: rotate(2.5deg); }
+}
+@keyframes ch-sweep {
+    from { transform: translate3d(46%, 0, 0); }
+    to { transform: translate3d(94%, 0, 0); }
+}
+@keyframes ch-letterbox {
+    from { transform: scaleY(1); }
+}
+@keyframes ch-rise {
+    from { transform: translate3d(0, 115%, 0); }
+}
+@keyframes ch-fade-up {
+    from { opacity: 0; transform: translate3d(0, 18px, 0); }
+}
+@keyframes ch-fade {
+    from { opacity: 0; }
+}
+@keyframes ch-swap {
+    from { opacity: 0; transform: translate3d(0, 8px, 0); }
+}
+@keyframes ch-spot {
+    from { outline-offset: 18px; outline-color: rgb(212 175 55 / 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ch-bar { display: none; }
+    .ch-hero *,
+    .ch-hero *::before,
+    .ch-hero *::after {
+        transition-duration: 0.01ms !important;
+    }
+}

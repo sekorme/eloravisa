@@ -3,6 +3,7 @@ import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import { MarketingPageShell } from "@/components/landing/MarketingPageShell"
 import { listPublishedRequirements } from "@/lib/countryRequirementsServer"
+import { DestinationPicker } from "@/components/landing/hero/DestinationPicker"
 
 export const metadata: Metadata = {
   title: "Visa Requirements by Country",
@@ -16,14 +17,20 @@ export default async function VisaRequirementsPage() {
   const entries = await listPublishedRequirements()
   const byCountry = new Map<string, typeof entries>()
   for (const e of entries) (byCountry.get(e.country) ?? byCountry.set(e.country, []).get(e.country)!).push(e)
+  const destinations = [...byCountry].map(([country, list]) => ({
+    country,
+    visas: list.map((e) => ({ slug: e.slug, visaType: e.visaType })),
+  }))
 
   return (
     <MarketingPageShell
       eyebrow="Visa requirements"
       title="What each destination asks for."
       description="Fees, processing times, documents, proof of funds and embassy details for the visas our applicants apply for most."
+      heroImage="/heroes/visa-requirements.png"
+      heroFeature={<DestinationPicker destinations={destinations} listId="destinations" />}
     >
-      <section className="bg-slate-50 px-4 py-20 dark:bg-slate-950 md:px-6 md:py-28">
+      <section id="destinations" className="scroll-mt-24 bg-lp-sky-2 px-4 py-20 md:px-6 md:py-28">
         <div className="container mx-auto">
           {entries.length === 0 ? (
             <p className="text-lg text-muted-foreground">Requirement guides are being prepared. Check back soon.</p>

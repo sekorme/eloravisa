@@ -12,6 +12,8 @@ type Feature = {
 };
 
 type PlanDisplay = {
+  /** Billing plan id; also the card's anchor (`plan-<id>`) for the pricing hero. */
+  id: string;
   name: string;
   price: number;
   tokens: number;
@@ -29,6 +31,7 @@ const interviewsFromTokens = (tokens: number) => Math.floor(tokens / TOKEN_COSTS
 // Sourced from lib/subscriptions.ts so pricing here never drifts from what's actually billed.
 const plans: PlanDisplay[] = [
   {
+    id: SUBSCRIPTION_PLANS.FREE.id,
     name: SUBSCRIPTION_PLANS.FREE.name,
     price: SUBSCRIPTION_PLANS.FREE.price,
     tokens: SUBSCRIPTION_PLANS.FREE.tokens,
@@ -45,6 +48,7 @@ const plans: PlanDisplay[] = [
     cta: "Start Free",
   },
   {
+    id: SUBSCRIPTION_PLANS.PRO.id,
     name: SUBSCRIPTION_PLANS.PRO.name,
     price: SUBSCRIPTION_PLANS.PRO.price,
     tokens: SUBSCRIPTION_PLANS.PRO.tokens,
@@ -63,6 +67,7 @@ const plans: PlanDisplay[] = [
     badge: "Recommended",
   },
   {
+    id: SUBSCRIPTION_PLANS.FULL.id,
     name: SUBSCRIPTION_PLANS.FULL.name,
     price: SUBSCRIPTION_PLANS.FULL.price,
     tokens: SUBSCRIPTION_PLANS.FULL.tokens,
@@ -107,6 +112,7 @@ export default function PriceSection() {
           {plans.map((plan) => (
             <RevealItem key={plan.name} className="h-full">
               <div
+                id={`plan-${plan.id}`}
                 className={cn(
                   "relative flex h-full flex-col rounded-[2rem] border p-7 transition-transform duration-500 md:p-8",
                   plan.highlight

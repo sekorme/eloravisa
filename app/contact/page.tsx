@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Mail, MessageCircle, Phone } from "lucide-react"
 import { MarketingPageShell } from "@/components/landing/MarketingPageShell"
 import { ContactForm } from "@/components/landing/ContactForm"
+import { ContactChips } from "@/components/landing/hero/ContactChips"
 
 export const metadata: Metadata = {
   title: "Contact Elora Visa",
@@ -20,8 +21,10 @@ export default function ContactPage() {
       eyebrow="Contact and support"
       title="Tell us what you need help with."
       description="Choose a support category and prepare a clear message for the Elora Visa team. Never send sensitive documents through this form."
+      heroImage="/heroes/contact.png"
+      heroFeature={<ContactChips />}
     >
-      <section className="bg-slate-50 px-4 py-20 dark:bg-slate-950 md:px-6 md:py-28">
+      <section className="bg-lp-sky-2 px-4 py-20 md:px-6 md:py-28">
         <div className="container mx-auto grid gap-8 lg:grid-cols-[0.7fr_1.3fr]">
           <aside className="space-y-4">
             {CONTACT_CHANNELS.map((channel) => (

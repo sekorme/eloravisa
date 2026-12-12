@@ -3,7 +3,10 @@
 import { FormEvent, useState } from "react"
 import { Send } from "lucide-react"
 
-const SUPPORT_CATEGORIES = [
+/** `id` of the form, so the hero's category chips can find and preselect it. */
+export const CONTACT_FORM_ID = "contact-form"
+
+export const SUPPORT_CATEGORIES = [
   "Account support",
   "Subscription and payments",
   "AI document review",
@@ -35,7 +38,7 @@ export function ContactForm() {
   const fieldClassName = "mt-2 min-h-12 w-full rounded-xl border border-input bg-background px-4 text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-landing-blue dark:focus-visible:ring-landing-cyan"
 
   return (
-    <form onSubmit={handleSubmit} className="rounded-3xl border border-border bg-card p-6 shadow-xl sm:p-8" aria-describedby="contact-form-note">
+    <form id={CONTACT_FORM_ID} onSubmit={handleSubmit} className="rounded-3xl border border-border bg-card p-6 shadow-xl sm:p-8" aria-describedby="contact-form-note">
       <div className="grid gap-5 sm:grid-cols-2">
         <label className="text-sm font-semibold">
           Full name
