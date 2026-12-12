@@ -8,8 +8,6 @@ import {auth} from "@/firebase/client";
 import {getCurrentUserDetails} from "@/action/user";
 import {mintGeminiSession} from "@/lib/geminiSession";
 import { OPENING_CUE, TIME_UP_CUE, soundsLikeDecision, type Officer } from "@/lib/consularInterview";
-import { AvatarLink } from "@/lib/liveAvatarClient";
-import { toast } from "sonner";
 
 export interface TranscriptItem {
     id: string;
@@ -60,8 +58,6 @@ const HARD_STOP_MS = 10 * 60 * 1000;
 // face; the old 2 full-size frames a second cost more and added nothing.
 const VIDEO_FRAME_MS = 1000;
 const VIDEO_MAX_WIDTH = 640;
-// How long the officer waits for their video face before starting without it.
-const AVATAR_CONNECT_MS = 8000;
 
 export function useLiveAPI() {
     const [status, setStatus] = useState<"disconnected" | "connecting" | "connected">("disconnected");
@@ -75,9 +71,6 @@ export function useLiveAPI() {
     const [officer, setOfficer] = useState<Officer | null>(null);
     // True while officer audio is playing; drives the officer window.
     const [officerSpeaking, setOfficerSpeaking] = useState(false);
-    // The officer's live video face (LiveAvatar), while it is connected.
-    const [avatarVideo, setAvatarVideo] = useState<MediaStream | null>(null);
-    const avatarRef = useRef<AvatarLink | null>(null);
 
     const audioCtxRef = useRef<AudioContext | null>(null);
     const nextStartTimeRef = useRef<number>(0);
@@ -146,21 +139,7 @@ export function useLiveAPI() {
     }, [])
     
     
-    // Avatar sessions use credits until stopped: end one if the page goes
-    // away mid-interview (navigating off, or closing the tab).
-    useEffect(() => {
-        const stopAvatar = () => {
-            avatarRef.current?.close();
-            avatarRef.current = null;
-        };
-        window.addEventListener("pagehide", stopAvatar);
-        return () => {
-            window.removeEventListener("pagehide", stopAvatar);
-            stopAvatar();
-        };
-    }, []);
-
-    const connect = useCallback(async (videoElement: HTMLVideoElement, selectedCountry: Country, options: { video?: boolean } = {}) => {
+    const connect = useCallback(async (videoElement: HTMLVideoElement, selectedCountry: Country) => {
         setStatus("connecting");
         setTranscripts([]);
         setError(null);
@@ -181,31 +160,14 @@ export function useLiveAPI() {
             // interview cost atomically) so the real Gemini API key never
             // reaches the browser. The server also builds the officer and
             // their instruction from the saved profile (lib/consularInterview.ts).
-            const { token: ephemeralToken, systemInstruction, officer: sessionOfficer, avatar, videoRefunded } = await mintGeminiSession("consular_interview", { video: options.video });
+            const { token: ephemeralToken, systemInstruction, officer: sessionOfficer } = await mintGeminiSession("consular_interview");
             if (!systemInstruction || !sessionOfficer) throw new Error("Failed to start session");
-            if (videoRefunded > 0) {
-                toast.info(`The video officer couldn't join, so ${videoRefunded} tokens were refunded. Your interview continues with voice.`);
-            }
             setOfficer(sessionOfficer);
             const genAI = new GoogleGenAI({ apiKey: ephemeralToken, httpOptions: { apiVersion: "v1alpha" } });
 
             // 1. Setup Audio Context
             audioCtxRef.current = new AudioContext({ sampleRate: 24000 });
             nextStartTimeRef.current = 0;
-
-            // The officer's video face connects alongside everything else; the
-            // opening cue waits for it (up to AVATAR_CONNECT_MS). Without it
-            // the officer's audio plays here and the page shows the drawing.
-            let avatarStart: Promise<boolean> = Promise.resolve(false);
-            if (avatar) {
-                const link = new AvatarLink(avatar, { onLive: setAvatarVideo });
-                avatarRef.current = link;
-                avatarStart = link.start(AVATAR_CONNECT_MS);
-            }
-            // Where the current officer turn's audio goes, chosen at its first
-            // chunk so one turn is never split between the avatar and here
-            // (unless the avatar drops mid-turn).
-            let turnOutput: 'avatar' | 'local' | null = null;
 
             // 2. Setup Media Devices (Audio & Video)
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -257,7 +219,7 @@ export function useLiveAPI() {
                 const check = () => {
                     if (sessionRef.current !== session) return;
                     const ctx = audioCtxRef.current;
-                    const playing = (!!ctx && nextStartTimeRef.current > ctx.currentTime) || !!avatarRef.current?.busy;
+                    const playing = !!ctx && nextStartTimeRef.current > ctx.currentTime;
                     const now = Date.now();
                     if (now < giveUpAt && (now < earliest || playing || now - lastAudioAtRef.current < 1500)) {
                         timersRef.current.push(window.setTimeout(check, 300));
@@ -309,20 +271,11 @@ export function useLiveAPI() {
                             const audioPart = parts.find(p => p.inlineData?.mimeType?.startsWith('audio'));
                             if (audioPart?.inlineData?.data && audioCtxRef.current) {
                                 lastAudioAtRef.current = Date.now();
-                                const link = avatarRef.current;
-                                if (turnOutput === null) turnOutput = link?.ready ? 'avatar' : 'local';
-                                if (turnOutput === 'avatar' && link?.ready) {
-                                    link.speak(audioPart.inlineData.data);
-                                } else {
-                                    turnOutput = 'local';
-                                    playAudioChunk(audioCtxRef.current, audioPart.inlineData.data, nextStartTimeRef, audioSourcesRef);
-                                }
+                                playAudioChunk(audioCtxRef.current, audioPart.inlineData.data, nextStartTimeRef, audioSourcesRef);
                             }
                         }
                         if (message.serverContent?.interrupted) {
                             stopAllAudio();
-                            avatarRef.current?.interrupt();
-                            turnOutput = null;
                             nextStartTimeRef.current = audioCtxRef.current ? audioCtxRef.current.currentTime : 0;
                             // Mark current AI message as interrupted
                             setTranscripts(prev => {
@@ -347,8 +300,6 @@ export function useLiveAPI() {
                             currentAiText = "";
                         }
                         if (message.serverContent?.turnComplete) {
-                            if (turnOutput === 'avatar') avatarRef.current?.endTurn();
-                            turnOutput = null;
                             setTranscripts(prev => {
                                 const existingId = prev.findIndex(t => t.id === aiMessageId);
                                 if (existingId >= 0) {
@@ -472,7 +423,7 @@ export function useLiveAPI() {
             let wasSpeaking = false;
             speakingIntervalRef.current = window.setInterval(() => {
                 const ctx = audioCtxRef.current;
-                const speaking = (!!ctx && nextStartTimeRef.current > ctx.currentTime + 0.05) || !!avatarRef.current?.speaking;
+                const speaking = !!ctx && nextStartTimeRef.current > ctx.currentTime + 0.05;
                 if (speaking !== wasSpeaking) {
                     wasSpeaking = speaking;
                     setOfficerSpeaking(speaking);
@@ -529,10 +480,7 @@ export function useLiveAPI() {
                 }
             }, VIDEO_FRAME_MS);
 
-            // The officer speaks first, as at a real window: once their
-            // face is up, or AVATAR_CONNECT_MS has passed without it.
-            await avatarStart;
-            if (sessionRef.current !== session) return;
+            // The officer speaks first, as at a real window.
             try {
                 session.sendRealtimeInput({ text: OPENING_CUE });
             } catch (sendErr) {
@@ -578,9 +526,6 @@ export function useLiveAPI() {
         timersRef.current.forEach((t) => window.clearTimeout(t));
         timersRef.current = [];
         stopAllAudio();
-        avatarRef.current?.close();
-        avatarRef.current = null;
-        setAvatarVideo(null);
         if (sessionRef.current) {
             intentionalCloseRef.current = true;
             sessionRef.current.close();
@@ -620,7 +565,6 @@ export function useLiveAPI() {
         getSessionRecord,
         officer,
         officerSpeaking,
-        avatarVideo,
         userData,
         currentUser,
         destination,

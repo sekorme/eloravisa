@@ -1,9 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { Camera, Check, Loader2, Lock, Mic, Volume2, VolumeX, X } from "lucide-react";
+import { Camera, Check, Loader2, Mic, Volume2, VolumeX, X } from "lucide-react";
 import type { CheckState } from "@/hooks/useDeviceCheck";
-import type { VideoOfficerStatus } from "@/lib/geminiSession";
 
 interface WaitingRoomProps {
     ticket: string;
@@ -15,37 +13,6 @@ interface WaitingRoomProps {
     onCheck: () => void;
     ambience: boolean;
     onAmbienceChange: (on: boolean) => void;
-    /** Whether the video officer can be offered; null while loading. */
-    videoStatus: VideoOfficerStatus | null;
-    voiceCost: number;
-    videoCost: number;
-    video: boolean;
-    onVideoChange: (on: boolean) => void;
-}
-
-const segment = "flex flex-1 flex-col items-center rounded-full px-4 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8FCDAF]";
-
-/** Voice (drawn officer) or video officer, with what each costs. */
-function OfficerChoice({ status, voiceCost, videoCost, video, onChange }: { status: VideoOfficerStatus; voiceCost: number; videoCost: number; video: boolean; onChange: (on: boolean) => void }) {
-    return (
-        <div role="radiogroup" aria-label="Interview type" className="mx-auto flex w-full max-w-sm gap-1 rounded-full border border-white/15 bg-lp-navy/75 p-1 text-white backdrop-blur">
-            <button type="button" role="radio" aria-checked={!video} onClick={() => onChange(false)} className={`${segment} ${!video ? "bg-white/15" : "text-white/70 hover:bg-white/10"}`}>
-                <span className="font-semibold">Voice officer</span>
-                <span className="text-[10px] text-white/60">{voiceCost} tokens</span>
-            </button>
-            {status === "available" ? (
-                <button type="button" role="radio" aria-checked={video} onClick={() => onChange(true)} className={`${segment} ${video ? "bg-white/15" : "text-white/70 hover:bg-white/10"}`}>
-                    <span className="font-semibold">Video officer</span>
-                    <span className="text-[10px] text-white/60">{videoCost} tokens</span>
-                </button>
-            ) : (
-                <Link href="/dashboard/subscription" title="The video officer is included with Pro, Full and Family plans." className={`${segment} text-white/60 hover:bg-white/10`}>
-                    <span className="flex items-center gap-1 font-semibold"><Lock className="h-3 w-3" /> Video officer</span>
-                    <span className="text-[10px] text-white/60">Upgrade to Pro</span>
-                </Link>
-            )}
-        </div>
-    );
 }
 
 function StatusIcon({ state, okWhen = true }: { state: CheckState; okWhen?: boolean }) {
@@ -60,7 +27,7 @@ function StatusIcon({ state, okWhen = true }: { state: CheckState; okWhen?: bool
  * camera and mic check (nothing is charged until the applicant steps up),
  * and the optional room sound.
  */
-export function WaitingRoom({ ticket, consulate, camera, mic, heard, meterRef, onCheck, ambience, onAmbienceChange, videoStatus, voiceCost, videoCost, video, onVideoChange }: WaitingRoomProps) {
+export function WaitingRoom({ ticket, consulate, camera, mic, heard, meterRef, onCheck, ambience, onAmbienceChange }: WaitingRoomProps) {
     const checked = camera !== "idle" || mic !== "idle";
     return (
         <div className="absolute inset-0 flex flex-col justify-between p-4 sm:p-6">
@@ -86,10 +53,6 @@ export function WaitingRoom({ ticket, consulate, camera, mic, heard, meterRef, o
                 </div>
             )}
 
-            <div className="flex flex-col gap-2">
-            {videoStatus && videoStatus !== "off" && (
-                <OfficerChoice status={videoStatus} voiceCost={voiceCost} videoCost={videoCost} video={video} onChange={onVideoChange} />
-            )}
             <div className="grid gap-2 rounded-2xl border border-white/15 bg-lp-navy/75 p-3 text-white backdrop-blur sm:grid-cols-[1fr_1.4fr_auto] sm:items-center sm:gap-4 sm:p-4">
                 <div className="flex items-center gap-2 text-xs">
                     <Camera className="h-4 w-4 text-white/60" />
@@ -118,7 +81,6 @@ export function WaitingRoom({ ticket, consulate, camera, mic, heard, meterRef, o
                     {ambience ? <Volume2 className="h-3.5 w-3.5 text-[#8FCDAF]" /> : <VolumeX className="h-3.5 w-3.5" />}
                     Room sound {ambience ? "on" : "off"}
                 </button>
-            </div>
             </div>
         </div>
     );

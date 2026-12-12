@@ -32,15 +32,12 @@ export interface Officer {
   window: number
 }
 
-/**
- * Picks a random officer. `voice` pins the voice, so it matches a video
- * avatar's face. `rand` is injectable for tests.
- */
-export function pickOfficer(rand: () => number = Math.random, voice?: OfficerVoice): Officer {
+/** Picks a random officer. `rand` is injectable for tests. */
+export function pickOfficer(rand: () => number = Math.random): Officer {
   const pick = <T,>(xs: readonly T[]) => xs[Math.min(xs.length - 1, Math.floor(rand() * xs.length))]
   return {
     name: `Officer ${pick(SURNAMES)}`,
-    voice: voice ?? pick(OFFICER_VOICES),
+    voice: pick(OFFICER_VOICES),
     temperament: pick(Object.keys(TEMPERAMENTS) as Temperament[]),
     window: 1 + Math.floor(rand() * 12),
   }

@@ -12,9 +12,6 @@ import { SystemErrorModal } from "@/components/SystemErrorModal";
 import {useLiveAPI} from "@/hooks/useLiveAPI";
 import { saveInterviewSession } from "@/action/interviewSessions";
 import { auth } from "@/firebase/client";
-import { onAuthStateChanged } from "firebase/auth";
-import { getVideoOfficerStatus, type VideoOfficerStatus } from "@/lib/geminiSession";
-import { TOKEN_COSTS } from "@/lib/billing/plans";
 import { toast } from "sonner";
 import { useDeviceCheck } from "@/hooks/useDeviceCheck";
 import { createAmbience, type Ambience } from "@/lib/consularAmbience";
@@ -24,7 +21,6 @@ import { DecisionSlip, type InterviewResult } from "@/components/consular/Decisi
 import "@/components/consular/consular-room.css";
 
 const AMBIENCE_KEY = "consular.roomSound";
-const VIDEO_KEY = "consular.videoOfficer";
 
 export default function App() {
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -32,37 +28,18 @@ export default function App() {
     const [isCameraVisible, setIsCameraVisible] = useState(true);
     const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
     const meterRef = useRef<HTMLDivElement>(null);
-    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking, avatarVideo } = useLiveAPI();
+    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking } = useLiveAPI();
     const deviceCheck = useDeviceCheck(videoRef, meterRef);
     // Queue number, the after-interview slip, and the optional room sound.
     const [ticket, setTicket] = useState("");
     const [result, setResult] = useState<InterviewResult | null>(null);
     const [ambienceOn, setAmbienceOn] = useState(false);
     const ambienceRef = useRef<Ambience | null>(null);
-    // Voice (drawn officer) or the paid-plan video officer; remembered once
-    // chosen, and only sent when the server says this user can have it.
-    const [videoStatus, setVideoStatus] = useState<VideoOfficerStatus | null>(null);
-    const [videoCost, setVideoCost] = useState<number>(TOKEN_COSTS.CONSULAR_VIDEO_INTERVIEW);
-    const [videoOn, setVideoOn] = useState(false);
-    useEffect(() => onAuthStateChanged(auth, (user) => {
-        if (!user) return setVideoStatus(null);
-        getVideoOfficerStatus()
-            .then(({ status, cost }) => {
-                setVideoStatus(status);
-                if (cost > 0) setVideoCost(cost);
-            })
-            .catch(() => setVideoStatus("off"));
-    }), []);
-    const changeVideo = (on: boolean) => {
-        setVideoOn(on);
-        window.localStorage.setItem(VIDEO_KEY, on ? "on" : "off");
-    };
 
     // Set after mount: random values in render would mismatch the server HTML.
     useEffect(() => {
         setTicket(newTicket());
         setAmbienceOn(window.localStorage.getItem(AMBIENCE_KEY) === "on");
-        setVideoOn(window.localStorage.getItem(VIDEO_KEY) === "on");
     }, []);
     const changeAmbience = (on: boolean) => {
         setAmbienceOn(on);
@@ -128,7 +105,7 @@ export default function App() {
             // Created inside the click so the browser lets it play.
             if (ambienceOn) ambienceRef.current = createAmbience();
             try {
-                await connect(videoRef.current, selectedCountry, { video: videoOn && videoStatus === "available" });
+                await connect(videoRef.current, selectedCountry);
             } catch (err) {
                 const message = err instanceof Error ? err.message : "";
                 if (message === "Insufficient tokens") {
@@ -278,7 +255,7 @@ export default function App() {
                         <div className="lp-grid-dots pointer-events-none absolute inset-0 opacity-[0.12]" aria-hidden="true" />
 
                         {phase === "live" && (
-                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} avatarVideo={avatarVideo} />
+                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} />
                         )}
 
                         {/* One video element throughout: the waiting-room preview fills the
@@ -310,11 +287,6 @@ export default function App() {
                                 onCheck={deviceCheck.start}
                                 ambience={ambienceOn}
                                 onAmbienceChange={changeAmbience}
-                                videoStatus={videoStatus}
-                                voiceCost={TOKEN_COSTS.MOCK_INTERVIEW}
-                                videoCost={videoCost}
-                                video={videoOn && videoStatus === "available"}
-                                onVideoChange={changeVideo}
                             />
                         )}
 

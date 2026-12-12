@@ -91,8 +91,6 @@ export const TOKEN_COSTS = {
   DOCUMENT_DRAFT: 5,
   INFORMATION_GENERATION: 5,
   CONSULAR_SESSION: 10,
-  /** Consular interview with the video officer (LiveAvatar), paid plans only. */
-  CONSULAR_VIDEO_INTERVIEW: 15,
   FINANCIAL_ANALYSIS: 10,
   REFUSAL_ANALYSIS: 10,
 } as const;
