@@ -5,12 +5,12 @@ import { TOKEN_COSTS } from "@/lib/subscriptions";
 import { checkRateLimit } from "@/lib/ratelimit";
 import { deductTokensAdmin, refundTokensAdmin } from "@/lib/tokensAdmin";
 import { buildEloraInstruction } from "@/lib/eloraContext";
-import { PREMIUM_PLAN_IDS } from "@/lib/billing/plans";
+import { PREMIUM_PLAN_IDS, hasPremiumAccess } from "@/lib/billing/plans";
 import { getCountryByName } from "@/components/countries";
 import { getRequiredDocuments } from "@/utils/documentConfig";
 import { getApprovedQuestions } from "@/lib/interviewQuestions";
 import { buildApplicationFile, buildConsularInstruction, pickOfficer, type ApplicantRecord, type Officer, type OfficerVoice } from "@/lib/consularInterview";
-import { chooseAvatar, startAvatarSession, stopAvatarSession, type AvatarChoice, type AvatarConnection } from "@/lib/liveAvatar";
+import { avatarConfigured, chooseAvatar, startAvatarSession, stopAvatarSession, type AvatarChoice, type AvatarConnection } from "@/lib/liveAvatar";
 
 // Every purpose the client can request maps to a fixed model + policy here.
 // The client only ever sends `purpose` — never a model or a charge flag —
@@ -69,25 +69,43 @@ async function prepareConsularInterview(userData: FirebaseFirestore.DocumentData
     };
 }
 
+/** Whether the waiting room can offer the video officer to this user. */
+type VideoOfficerStatus = "available" | "upgrade" | "off";
+
+/** The caller's uid, or the 401 response to send. */
+async function authenticate(req: NextRequest): Promise<string | NextResponse> {
+    const match = (req.headers.get("authorization") || "").match(/^Bearer (.+)$/);
+    if (!match) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    try {
+        return (await auth.verifyIdToken(match[1])).uid;
+    } catch {
+        return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
+    }
+}
+
+// Read by the waiting room to show (or hide) the video officer option. The
+// POST below checks the same things again; this is display only.
+export async function GET(req: NextRequest) {
+    const uid = await authenticate(req);
+    if (typeof uid !== "string") return uid;
+    let videoOfficer: VideoOfficerStatus = "off";
+    if (avatarConfigured()) {
+        const planId = (await db.collection("users").doc(uid).get()).data()?.planId;
+        videoOfficer = hasPremiumAccess(planId) ? "available" : "upgrade";
+    }
+    return NextResponse.json({ videoOfficer, videoCost: TOKEN_COSTS.CONSULAR_VIDEO_INTERVIEW });
+}
+
 export async function POST(req: NextRequest) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
         return NextResponse.json({ error: "Missing GEMINI_API_KEY" }, { status: 500 });
     }
 
-    const authHeader = req.headers.get("authorization") || "";
-    const match = authHeader.match(/^Bearer (.+)$/);
-    if (!match) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    let uid: string;
-    try {
-        const decoded = await auth.verifyIdToken(match[1]);
-        uid = decoded.uid;
-    } catch {
-        return NextResponse.json({ error: "Invalid or expired token" }, { status: 401 });
-    }
+    const uid = await authenticate(req);
+    if (typeof uid !== "string") return uid;
 
     const rateLimit = await checkRateLimit("geminiSession", uid);
     if (!rateLimit.success) {
@@ -116,11 +134,23 @@ export async function POST(req: NextRequest) {
     }
 
     let consular: { officer: Officer; systemInstruction: string } | undefined;
-    // The officer's video face (lib/liveAvatar.ts). Optional: without it the
-    // interview shows the drawn officer.
+    // The officer's video face (lib/liveAvatar.ts): only when the applicant
+    // chose it in the waiting room, only on a paid plan, and charged at
+    // CONSULAR_VIDEO_INTERVIEW instead of MOCK_INTERVIEW. Avatar minutes are
+    // a real cost per interview, so free plans get the drawn officer.
     let avatarChoice: AvatarChoice | null = null;
+    let charge: number = policy.chargeUpfront;
     if (purpose === "consular_interview") {
-        avatarChoice = chooseAvatar();
+        if (body?.video === true) {
+            if (!hasPremiumAccess(userData?.planId)) {
+                return NextResponse.json({ error: "Upgrade to Pro to interview with the video officer." }, { status: 403 });
+            }
+            avatarChoice = chooseAvatar();
+            if (!avatarChoice) {
+                return NextResponse.json({ error: "The video officer isn't available right now. Try the voice interview." }, { status: 503 });
+            }
+            charge = TOKEN_COSTS.CONSULAR_VIDEO_INTERVIEW;
+        }
         try {
             consular = await prepareConsularInterview(userData, avatarChoice?.voice);
         } catch (err) {
@@ -128,9 +158,9 @@ export async function POST(req: NextRequest) {
         }
     }
 
-    if (policy.chargeUpfront > 0) {
+    if (charge > 0) {
         try {
-            await deductTokensAdmin(uid, policy.chargeUpfront);
+            await deductTokensAdmin(uid, charge);
         } catch (err) {
             return NextResponse.json(
                 { error: (err instanceof Error && err.message) || "Unable to deduct tokens" },
@@ -180,12 +210,22 @@ export async function POST(req: NextRequest) {
             : consular?.systemInstruction;
 
         const avatar = await avatarPromise;
-        return NextResponse.json({ token: authToken.name, systemInstruction, officer: consular?.officer, avatar });
+        // Paid for video but the avatar didn't start: the interview goes ahead
+        // with the drawn officer, so give back the video surcharge.
+        let videoRefunded = 0;
+        if (avatarChoice && !avatar && charge > policy.chargeUpfront) {
+            videoRefunded = charge - policy.chargeUpfront;
+            await refundTokensAdmin(uid, videoRefunded).catch((err) => {
+                videoRefunded = 0;
+                console.error("Video surcharge refund failed:", err);
+            });
+        }
+        return NextResponse.json({ token: authToken.name, systemInstruction, officer: consular?.officer, avatar, videoRefunded });
     } catch (err) {
         const avatar = await avatarPromise;
         if (avatar) await stopAvatarSession(avatar.sessionId);
-        if (policy.chargeUpfront > 0) {
-            await refundTokensAdmin(uid, policy.chargeUpfront).catch(() => {});
+        if (charge > 0) {
+            await refundTokensAdmin(uid, charge).catch(() => {});
         }
         console.error("Ephemeral Gemini token mint error:", err);
         return NextResponse.json({ error: "Failed to start session" }, { status: 500 });

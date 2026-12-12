@@ -50,6 +50,11 @@ export function chooseAvatar(): AvatarChoice | null {
     return { avatarId, voice: matched, sandbox: false };
 }
 
+/** Whether the video officer can be offered at all (key and avatar set). */
+export function avatarConfigured(): boolean {
+    return chooseAvatar() !== null;
+}
+
 async function call<T>(path: string, init: RequestInit): Promise<T> {
     const res = await fetch(`${API}${path}`, { ...init, signal: AbortSignal.timeout(10_000) });
     const body = (await res.json().catch(() => ({}))) as { message?: string; data?: T };

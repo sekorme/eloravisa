@@ -9,6 +9,7 @@ import {getCurrentUserDetails} from "@/action/user";
 import {mintGeminiSession} from "@/lib/geminiSession";
 import { OPENING_CUE, TIME_UP_CUE, soundsLikeDecision, type Officer } from "@/lib/consularInterview";
 import { AvatarLink } from "@/lib/liveAvatarClient";
+import { toast } from "sonner";
 
 export interface TranscriptItem {
     id: string;
@@ -159,7 +160,7 @@ export function useLiveAPI() {
         };
     }, []);
 
-    const connect = useCallback(async (videoElement: HTMLVideoElement, selectedCountry: Country) => {
+    const connect = useCallback(async (videoElement: HTMLVideoElement, selectedCountry: Country, options: { video?: boolean } = {}) => {
         setStatus("connecting");
         setTranscripts([]);
         setError(null);
@@ -180,8 +181,11 @@ export function useLiveAPI() {
             // interview cost atomically) so the real Gemini API key never
             // reaches the browser. The server also builds the officer and
             // their instruction from the saved profile (lib/consularInterview.ts).
-            const { token: ephemeralToken, systemInstruction, officer: sessionOfficer, avatar } = await mintGeminiSession("consular_interview");
+            const { token: ephemeralToken, systemInstruction, officer: sessionOfficer, avatar, videoRefunded } = await mintGeminiSession("consular_interview", { video: options.video });
             if (!systemInstruction || !sessionOfficer) throw new Error("Failed to start session");
+            if (videoRefunded > 0) {
+                toast.info(`The video officer couldn't join, so ${videoRefunded} tokens were refunded. Your interview continues with voice.`);
+            }
             setOfficer(sessionOfficer);
             const genAI = new GoogleGenAI({ apiKey: ephemeralToken, httpOptions: { apiVersion: "v1alpha" } });
 

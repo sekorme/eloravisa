@@ -13,9 +13,12 @@ export async function mintGeminiSessionToken(purpose: GeminiSessionPurpose): Pro
 
 // Same as mintGeminiSessionToken, plus the server-built system instruction
 // for purposes that have one (assistant_voice: Elora with the user's profile).
+// `video` asks for the video officer (consular_interview, paid plans only,
+// charged at TOKEN_COSTS.CONSULAR_VIDEO_INTERVIEW).
 export async function mintGeminiSession(
     purpose: GeminiSessionPurpose,
-): Promise<{ token: string; systemInstruction?: string; officer?: Officer; avatar?: AvatarConnection }> {
+    options: { video?: boolean } = {},
+): Promise<{ token: string; systemInstruction?: string; officer?: Officer; avatar?: AvatarConnection; videoRefunded: number }> {
     if (!auth.currentUser) {
         throw new Error("You must be logged in to start a session.");
     }
@@ -24,7 +27,7 @@ export async function mintGeminiSession(
     const res = await fetch("/api/gemini/session", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({ purpose }),
+        body: JSON.stringify({ purpose, video: options.video === true }),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -37,7 +40,20 @@ export async function mintGeminiSession(
         systemInstruction: typeof data.systemInstruction === "string" ? data.systemInstruction : undefined,
         officer: isOfficer(data.officer) ? data.officer : undefined,
         avatar: isAvatarConnection(data.avatar) ? data.avatar : undefined,
+        videoRefunded: typeof data.videoRefunded === "number" ? data.videoRefunded : 0,
     };
+}
+
+export type VideoOfficerStatus = "available" | "upgrade" | "off";
+
+/** Whether the waiting room should offer the video officer, and its price. */
+export async function getVideoOfficerStatus(): Promise<{ status: VideoOfficerStatus; cost: number }> {
+    if (!auth.currentUser) return { status: "off", cost: 0 };
+    const idToken = await auth.currentUser.getIdToken();
+    const res = await fetch("/api/gemini/session", { headers: { Authorization: `Bearer ${idToken}` } });
+    const data = await res.json().catch(() => ({}));
+    const status: VideoOfficerStatus = data.videoOfficer === "available" || data.videoOfficer === "upgrade" ? data.videoOfficer : "off";
+    return { status, cost: typeof data.videoCost === "number" ? data.videoCost : 0 };
 }
 
 function isOfficer(v: unknown): v is Officer {
