@@ -1,13 +1,9 @@
 // lib/affiliateEmail.ts
 "use server";
 
-import { MailerSend, EmailParams, Sender, Recipient } from "mailersend";
+import { EMAIL_COLORS, escapeHtml, sendEmail } from "@/lib/email";
 import { verifyActionUser } from "@/lib/actionAuth";
 import { checkRateLimit } from "@/lib/ratelimit";
-
-const mailerSend = new MailerSend({
-  apiKey: process.env.MAILERSEND_API_KEY!,
-});
 
 export async function sendAffiliateWelcomeEmail({
   idToken,
@@ -31,8 +27,7 @@ export async function sendAffiliateWelcomeEmail({
     return { success: false, error: "Too many requests" };
   }
 
-  const sentFrom = new Sender("info@eloravisa.com", "Elora Visa Affiliate");
-  const recipients = [new Recipient(email, name)];
+  const safeName = escapeHtml(name || "");
 
   const htmlContent = `
    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; background: #ffffff; padding: 20px;">
@@ -45,11 +40,11 @@ export async function sendAffiliateWelcomeEmail({
     />
   </div>
 
-  <h2 style="color: #4F46E5; text-align: center;">
+  <h2 style="color: ${EMAIL_COLORS.accent}; text-align: center;">
     🎉 Welcome to Elora Visa Affiliate Program
   </h2>
 
-  <p>Dear ${name || "Influencer"},</p>
+  <p>Dear ${safeName || "Influencer"},</p>
 
   <p>
     We’re excited to have you as an <strong>Elora Visa Affiliate</strong>.  
@@ -57,7 +52,7 @@ export async function sendAffiliateWelcomeEmail({
   </p>
 
   <p>
-    Your unique promo code is: <strong style="font-size: 24px; color: #4F46E5;">${promoCode}</strong>
+    Your unique promo code is: <strong style="font-size: 24px; color: ${EMAIL_COLORS.accent};">${escapeHtml(promoCode)}</strong>
   </p>
 
   <p>
@@ -90,17 +85,11 @@ export async function sendAffiliateWelcomeEmail({
 </div>
   `;
 
-  const emailParams = new EmailParams()
-    .setFrom(sentFrom)
-    .setTo(recipients)
-    .setSubject("Your Elora Visa Affiliate Promo Code")
-    .setHtml(htmlContent);
-
   try {
-    const result = await mailerSend.email.send(emailParams);
+    const result = await sendEmail({ to: email, toName: name, fromName: "Elora Visa Affiliate", subject: "Your Elora Visa Affiliate Promo Code", html: htmlContent });
     return { success: true, result };
   } catch (error) {
-    console.error("MailerSend error:", error);
+    console.error("Resend error:", error);
     return { success: false, error };
   }
 }

@@ -1,10 +1,10 @@
 import "server-only";
 
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { Attachment, EmailParams, MailerSend, Recipient, Sender } from "mailersend";
 import { db } from "@/firebase/admin";
 import { isAllowed, type NotificationPrefs } from "@/lib/notificationPrefs";
 import { pushToUser } from "@/lib/push";
+import { EMAIL_COLORS, escapeHtml, sendEmail as deliverEmail } from "@/lib/email";
 
 /**
  * Server-side user notifications for paid live sessions: push (FCM), the
@@ -25,14 +25,7 @@ export interface NotifyOptions {
   attachment?: { filename: string; content: string };
 }
 
-const escapeHtml = (text: string) =>
-  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-
-let mailer: MailerSend | null = null;
-
 async function sendEmail(to: string, name: string | undefined, { title, body, path, ctaLabel = "Open Elora Visa", attachment }: NotifyOptions) {
-  if (!process.env.MAILERSEND_API_KEY) throw new Error("MAILERSEND_API_KEY is not set");
-  mailer ??= new MailerSend({ apiKey: process.env.MAILERSEND_API_KEY });
   const url = `${SITE_URL}${path}`;
   const paragraphs = body.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br/>")}</p>`).join("");
   const html = `
@@ -40,10 +33,10 @@ async function sendEmail(to: string, name: string | undefined, { title, body, pa
       <div style="text-align: center; margin-bottom: 20px;">
         <img src="${SITE_URL}/512.png" alt="Elora Visa" style="width: 80px; height: auto; border-radius: 50%;"/>
       </div>
-      <h2 style="color: #1d4ed8;">${escapeHtml(title)}</h2>
+      <h2 style="color: ${EMAIL_COLORS.heading};">${escapeHtml(title)}</h2>
       ${paragraphs}
       <p style="margin: 28px 0;">
-        <a href="${escapeHtml(url)}" style="background: #1d4ed8; color: #fff; padding: 12px 22px; border-radius: 999px; text-decoration: none; font-weight: bold;">${escapeHtml(ctaLabel)}</a>
+        <a href="${escapeHtml(url)}" style="background: ${EMAIL_COLORS.accent}; color: #fff; padding: 12px 22px; border-radius: 999px; text-decoration: none; font-weight: bold;">${escapeHtml(ctaLabel)}</a>
       </p>
       <p>Warm regards,<br/>The Elora Visa Team</p>
       <p style="margin-top: 32px; font-size: 12px; color: #6b7280;">
@@ -51,16 +44,14 @@ async function sendEmail(to: string, name: string | undefined, { title, body, pa
       </p>
     </div>`;
 
-  const params = new EmailParams()
-    .setFrom(new Sender("info@eloravisa.com", "Elora Visa"))
-    .setTo([new Recipient(to, name)])
-    .setSubject(title)
-    .setHtml(html)
-    .setText(`${body}\n\n${url}`);
-  if (attachment) {
-    params.setAttachments([new Attachment(Buffer.from(attachment.content).toString("base64"), attachment.filename, "attachment")]);
-  }
-  await mailer.email.send(params);
+  await deliverEmail({
+    to,
+    toName: name,
+    subject: title,
+    html,
+    text: `${body}\n\n${url}`,
+    attachments: attachment ? [{ filename: attachment.filename, content: Buffer.from(attachment.content) }] : undefined,
+  });
 }
 
 /**
