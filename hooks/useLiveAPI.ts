@@ -69,6 +69,8 @@ export function useLiveAPI() {
     const [visaType, setVisaType] = useState<string>("");
     const [documents, setDocuments] = useState<({ name: string } & Record<string, unknown>)[]>([]);
     const [officer, setOfficer] = useState<Officer | null>(null);
+    // True while officer audio is playing; drives the officer window.
+    const [officerSpeaking, setOfficerSpeaking] = useState(false);
 
     const audioCtxRef = useRef<AudioContext | null>(null);
     const nextStartTimeRef = useRef<number>(0);
@@ -89,6 +91,7 @@ export function useLiveAPI() {
     const timersRef = useRef<number[]>([]);
     // When the last chunk of officer audio arrived, to tell when they've finished talking.
     const lastAudioAtRef = useRef(0);
+    const speakingIntervalRef = useRef<number | null>(null);
 
     // Records the latest text for a turn; turns keep their first-seen order.
     const logTurn = (id: string, role: 'user' | 'ai', text: string) => {
@@ -416,6 +419,17 @@ export function useLiveAPI() {
             sessionTimesRef.current.startedAt = Date.now();
             setStatus("connected");
 
+            // Officer is "speaking" while the playback queue runs ahead of the clock.
+            let wasSpeaking = false;
+            speakingIntervalRef.current = window.setInterval(() => {
+                const ctx = audioCtxRef.current;
+                const speaking = !!ctx && nextStartTimeRef.current > ctx.currentTime + 0.05;
+                if (speaking !== wasSpeaking) {
+                    wasSpeaking = speaking;
+                    setOfficerSpeaking(speaking);
+                }
+            }, 150);
+
             // Audio setup
             const sampleRate = audioCtxRef.current.sampleRate;
             const source = audioCtxRef.current.createMediaStreamSource(stream);
@@ -533,6 +547,11 @@ export function useLiveAPI() {
             window.clearInterval(videoIntervalRef.current);
             videoIntervalRef.current = null;
         }
+        if (speakingIntervalRef.current) {
+            window.clearInterval(speakingIntervalRef.current);
+            speakingIntervalRef.current = null;
+        }
+        setOfficerSpeaking(false);
     }, []);
 
     return {
@@ -545,6 +564,7 @@ export function useLiveAPI() {
         setError,
         getSessionRecord,
         officer,
+        officerSpeaking,
         userData,
         currentUser,
         destination,

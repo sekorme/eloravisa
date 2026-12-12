@@ -11,10 +11,31 @@ import { Mic } from "lucide-react"
 import { auth } from "@/firebase/client"
 import { toast } from "sonner"
 
+type InterviewContext = {
+    name?: string
+    country?: string
+    destination?: string
+    visaType?: string
+    questionCount?: number
+}
+
+// The fields this page reads from the server's scored feedback (or builds
+// itself when scoring was unavailable).
+type SessionScores = {
+    clarityScore?: number
+    consistencyScore?: number
+    confidenceScore?: number
+    overallScore?: number
+    summary?: string
+    strengths?: string[]
+    weaknesses?: string[]
+    recommendations?: string[]
+}
+
 export default function MockVisaInterviewPage() {
     const [step, setStep] = useState<"setup" | "interview" | "complete" | "feedback">("setup")
     const [selectedQuestions, setSelectedQuestions] = useState<string[]>([])
-    const [interviewContext, setInterviewContext] = useState<any>(null)
+    const [interviewContext, setInterviewContext] = useState<InterviewContext | null>(null)
     const [sessionFeedback, setSessionFeedback] = useState<Feedback | null>(null)
     const containerRef = useRef<HTMLDivElement>(null)
 
@@ -55,7 +76,7 @@ export default function MockVisaInterviewPage() {
     // The interview is already paid for by the time this runs — the charge
     // happens server-side in generateInterviewQuestions (action/interview.ts),
     // which InterviewSetup calls before onStart.
-    const startInterview = async (questions: string[], contextData: any) => {
+    const startInterview = async (questions: string[], contextData: InterviewContext) => {
         const user = auth.currentUser;
         if (!user) {
             toast.error("Please sign in first");
@@ -80,7 +101,7 @@ export default function MockVisaInterviewPage() {
 
         // Scored and saved to history server-side (action/interviewSessions.ts).
         // A failed save or score shouldn't block showing feedback.
-        let feedback: any = null
+        let feedback: SessionScores | null = null
         try {
             const idToken = await auth.currentUser?.getIdToken()
             if (idToken) {
@@ -91,7 +112,7 @@ export default function MockVisaInterviewPage() {
                     visaType: interviewContext?.visaType || "",
                     endedBy: "completed",
                 })
-                if (result.success) feedback = result.feedback
+                if (result.success) feedback = result.feedback as SessionScores | null
                 else toast.error(result.error || "Couldn't save this session to your history.")
             }
         } catch (err) {
@@ -184,7 +205,7 @@ export default function MockVisaInterviewPage() {
                             </div>
                         </div>
 
-                        <div className="history-section">
+                        <div id="history" className="history-section scroll-mt-24">
                             <InterviewHistory />
                         </div>
                     </div>

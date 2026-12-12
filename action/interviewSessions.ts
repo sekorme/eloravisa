@@ -112,7 +112,7 @@ const FEEDBACK_SCHEMA: ResponseSchema = {
 type RawFeedback = Partial<Record<string, unknown>> & { questions?: unknown };
 
 function normalizeFeedback(raw: RawFeedback) {
-  const decision = raw?.decision === "approved" || raw?.decision === "refused" ? raw.decision : "undecided";
+  const decision: "approved" | "refused" | "undecided" = raw?.decision === "approved" || raw?.decision === "refused" ? raw.decision : "undecided";
   return {
     decision,
     decisionReason: str(raw?.decisionReason, 400),

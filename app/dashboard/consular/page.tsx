@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { useState, useRef, useEffect } from "react";
-import { Camera, CameraOff, Loader2, Mic, MicOff, PhoneCall, Phone, Eye, EyeOff, User, BotMessageSquare, Globe, Shuffle, AlertCircle, Sparkles } from "lucide-react";
+import { Loader2, Mic, PhoneCall, Phone, Eye, EyeOff, User, BotMessageSquare, Globe, Sparkles } from "lucide-react";
 
 import { getCountryByName, Country } from "@/components/countries";
 import { SystemErrorModal } from "@/components/SystemErrorModal";
@@ -13,13 +13,46 @@ import {useLiveAPI} from "@/hooks/useLiveAPI";
 import { saveInterviewSession } from "@/action/interviewSessions";
 import { auth } from "@/firebase/client";
 import { toast } from "sonner";
+import { useDeviceCheck } from "@/hooks/useDeviceCheck";
+import { createAmbience, type Ambience } from "@/lib/consularAmbience";
+import { WaitingRoom } from "@/components/consular/WaitingRoom";
+import { OfficerWindow } from "@/components/consular/OfficerWindow";
+import { DecisionSlip, type InterviewResult } from "@/components/consular/DecisionSlip";
+import "@/components/consular/consular-room.css";
+
+const AMBIENCE_KEY = "consular.roomSound";
 
 export default function App() {
     const videoRef = useRef<HTMLVideoElement>(null);
     const transcriptBoxRef = useRef<HTMLDivElement>(null);
     const [isCameraVisible, setIsCameraVisible] = useState(true);
     const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
-    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer } = useLiveAPI();
+    const meterRef = useRef<HTMLDivElement>(null);
+    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking } = useLiveAPI();
+    const deviceCheck = useDeviceCheck(videoRef, meterRef);
+    // Queue number, the after-interview slip, and the optional room sound.
+    const [ticket, setTicket] = useState("");
+    const [result, setResult] = useState<InterviewResult | null>(null);
+    const [ambienceOn, setAmbienceOn] = useState(false);
+    const ambienceRef = useRef<Ambience | null>(null);
+
+    // Set after mount: random values in render would mismatch the server HTML.
+    useEffect(() => {
+        setTicket(newTicket());
+        setAmbienceOn(window.localStorage.getItem(AMBIENCE_KEY) === "on");
+    }, []);
+    const changeAmbience = (on: boolean) => {
+        setAmbienceOn(on);
+        window.localStorage.setItem(AMBIENCE_KEY, on ? "on" : "off");
+    };
+
+    // Chime when the officer calls the number; quieter room while they talk.
+    useEffect(() => {
+        if (officer) ambienceRef.current?.chime();
+    }, [officer]);
+    useEffect(() => {
+        ambienceRef.current?.duck(officerSpeaking);
+    }, [officerSpeaking]);
     const [isSecure, setIsSecure] = useState(true);
     const [elapsedSec, setElapsedSec] = useState(0);
 
@@ -66,6 +99,11 @@ export default function App() {
 
     const handleStart = async () => {
         if (videoRef.current && selectedCountry) {
+            // The interview opens its own camera and mic stream.
+            deviceCheck.stop();
+            setResult(null);
+            // Created inside the click so the browser lets it play.
+            if (ambienceOn) ambienceRef.current = createAmbience();
             try {
                 await connect(videoRef.current, selectedCountry);
             } catch (err) {
@@ -79,13 +117,6 @@ export default function App() {
         }
     };
 
-    const handleRandomize = () => {
-        // Randomizing is disabled when using real destination
-        // if (status === 'disconnected') {
-        //     setSelectedCountry(getRandomCountry());
-        // }
-    };
-
     // After hangup: score the full session server-side and save it to
     // interview history (action/interviewSessions.ts). Uses the hook's
     // append-only session record, not the on-screen captions, which expire.
@@ -93,10 +124,18 @@ export default function App() {
         const record = getSessionRecord();
         if (!auth.currentUser || record.turns.length === 0) return;
 
-        const toastId = toast.loading(record.endedBy === "completed" ? `${officer?.name ?? "The officer"} has ended the interview. Scoring it...` : "Scoring your interview...");
+        const endedAt = record.endedAt ?? Date.now();
+        setResult({
+            endedBy: record.endedBy,
+            officerDecision: record.officerDecision,
+            durationSec: record.startedAt ? Math.max(0, Math.round((endedAt - record.startedAt) / 1000)) : 0,
+            endedAt,
+            scoring: "pending",
+        });
+        const finish = (patch: Partial<InterviewResult>) => setResult((r) => (r ? { ...r, ...patch } : r));
         try {
             const idToken = await auth.currentUser.getIdToken();
-            const result = await saveInterviewSession(idToken, {
+            const saved = await saveInterviewSession(idToken, {
                 mode: "consular",
                 transcript: record.turns.map(({ role, text, timestamp }) => ({ role, text, timestamp })),
                 destination: selectedCountry?.name || destination || "",
@@ -108,28 +147,33 @@ export default function App() {
                 officerDecision: record.officerDecision,
             });
 
-            if (!result.success) {
-                toast.error(result.error, { id: toastId });
-            } else if (result.scoringStatus === "scored") {
-                const decision = result.feedback?.decision;
-                toast.success(
-                    decision === "approved" ? "Visa approved! Interview scored and saved to your history."
-                        : decision === "refused" ? "Visa refused this time. See your history for why and how to improve."
-                        : "Interview scored and saved to your history!",
-                    { id: toastId },
-                );
+            if (!saved.success) {
+                toast.error(saved.error);
+                finish({ scoring: "failed" });
+            } else if (saved.scoringStatus === "scored" && saved.feedback) {
+                finish({ scoring: "scored", feedback: saved.feedback });
             } else {
-                toast.success("Interview saved to your history. You can score it from there.", { id: toastId });
+                finish({ scoring: "saved" });
             }
         } catch (err) {
             console.warn("Failed to save interview session:", err);
-            toast.error("Couldn't save this interview to your history.", { id: toastId });
+            toast.error("Couldn't save this interview to your history.");
+            finish({ scoring: "failed" });
         }
     };
 
     const handleStop = () => {
         disconnect();
     };
+
+    // Back to the waiting room with a new number; the next session gets a new officer.
+    const handleRetry = () => {
+        setResult(null);
+        setTicket(newTicket());
+    };
+
+    const phase: "waiting" | "live" | "result" = status !== "disconnected" ? "live" : result ? "result" : "waiting";
+    const consulate = selectedCountry?.consulateName ?? "Consulate";
 
     // Save on the connected → disconnected transition rather than in
     // handleStop, so sessions that end server-side (network drop, session
@@ -138,6 +182,10 @@ export default function App() {
     useEffect(() => {
         const prev = prevStatusRef.current;
         prevStatusRef.current = status;
+        if (prev !== "disconnected" && status === "disconnected") {
+            ambienceRef.current?.stop();
+            ambienceRef.current = null;
+        }
         if (prev === "connected" && status === "disconnected") {
             saveSessionResults();
         }
@@ -203,51 +251,49 @@ export default function App() {
 
                 {/* Left Col - Video and Controls */}
                 <section className="flex h-full min-h-0 flex-col gap-4 md:gap-6">
-                    <div className={`relative flex min-h-[300px] flex-1 flex-col items-center justify-center overflow-hidden rounded-[2rem] bg-lp-navy text-white transition-all duration-700 lp-shadow ${status === 'connected' ? 'ring-2 ring-[#5DBF95]/60' : ''}`}>
+                    <div className={`relative flex min-h-[360px] flex-1 flex-col overflow-hidden rounded-[2rem] bg-lp-navy text-white transition-all duration-700 lp-shadow ${status === 'connected' ? 'ring-2 ring-[#5DBF95]/60' : ''}`}>
                         <div className="lp-grid-dots pointer-events-none absolute inset-0 opacity-[0.12]" aria-hidden="true" />
+
+                        {phase === "live" && (
+                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} />
+                        )}
+
+                        {/* One video element throughout: the waiting-room preview fills the
+                            stage, then it becomes the self view during the interview. The
+                            hook captures the frames it sends from this element; CSS
+                            mirroring doesn't affect them. */}
                         <video
                             ref={videoRef}
-                            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 grayscale-[0.2] ${status !== 'disconnected' && isCameraVisible ? 'opacity-100' : 'opacity-0'}`}
+                            className={
+                                phase === "live"
+                                    ? `absolute bottom-20 right-4 z-20 aspect-video w-32 -scale-x-100 rounded-xl border border-white/20 object-cover shadow-lg transition-opacity duration-500 sm:w-44 ${isCameraVisible ? 'opacity-100' : 'opacity-0'}`
+                                    : `absolute inset-0 h-full w-full -scale-x-100 object-cover transition-opacity duration-700 ${phase === "waiting" && deviceCheck.camera === "ok" ? 'opacity-100' : 'opacity-0'}`
+                            }
                             muted
                             playsInline
                         />
-                        {status !== 'disconnected' && isCameraVisible && (
-                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-lp-navy/80 via-transparent to-transparent"></div>
+                        {phase === "waiting" && deviceCheck.camera === "ok" && (
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-lp-navy/80 via-transparent to-lp-navy/40" aria-hidden="true" />
                         )}
 
-                        {status === 'disconnected' && (
-                            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-white/60">
-                                <span className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-[#8FCDAF]">
-                                    <CameraOff className="h-7 w-7" />
-                                </span>
-                                <p className="font-display text-sm font-medium uppercase tracking-[0.18em] text-white/80">Camera is off</p>
-                                <p className="mt-2 text-xs text-white/50">Click Start Interview to begin</p>
-                            </div>
+                        {phase === "waiting" && (
+                            <WaitingRoom
+                                ticket={ticket}
+                                consulate={consulate}
+                                camera={deviceCheck.camera}
+                                mic={deviceCheck.mic}
+                                heard={deviceCheck.heard}
+                                meterRef={meterRef}
+                                onCheck={deviceCheck.start}
+                                ambience={ambienceOn}
+                                onAmbienceChange={changeAmbience}
+                            />
                         )}
 
-                        {status !== 'disconnected' && !isCameraVisible && (
-                            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-white/60">
-                                <span className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-[#8FCDAF]">
-                                    <EyeOff className="h-7 w-7" />
-                                </span>
-                                <p className="text-center font-display text-sm font-medium uppercase tracking-[0.18em] text-white/80">Camera feed hidden</p>
-                                <p className="mt-2 max-w-[220px] text-center font-display text-[10px] uppercase tracking-[0.14em] text-[#8FCDAF]">Emotion analysis active in background</p>
-                            </div>
-                        )}
-
-                        {/* Visualizer overlay (faux) */}
-                        {status === 'connected' && (
-                            <div className="pointer-events-none absolute left-6 right-6 top-6 flex items-start justify-between">
-                                <div className="flex flex-col gap-2">
-                                    {officer && (
-                                        <div className="whitespace-nowrap rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-white backdrop-blur sm:text-[10px]">
-                                            {officer.name} · Window {officer.window} · <span className="tabular-nums">{clock}</span>
-                                        </div>
-                                    )}
-                                    <div className="whitespace-nowrap rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-[#8FCDAF] backdrop-blur sm:text-[10px]">Emotion Tracking: Active</div>
-                                    <div className="flex items-center gap-2 rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-white/80 backdrop-blur sm:text-[10px]">
-                                        <Mic className="h-3 w-3 text-red-400 animate-pulse" /> Recording
-                                    </div>
+                        {phase === "live" && (
+                            <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-start justify-between sm:left-6 sm:right-6">
+                                <div className="flex items-center gap-2 rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-white/80 backdrop-blur sm:text-[10px]">
+                                    <Mic className="h-3 w-3 text-red-400 animate-pulse" /> Recording
                                 </div>
                                 <button
                                     onClick={() => setIsCameraVisible(!isCameraVisible)}
@@ -260,19 +306,29 @@ export default function App() {
                             </div>
                         )}
 
-                        {/* Live Overlay for disappearing preview removed per request */}
+                        {phase === "result" && result && (
+                            <DecisionSlip
+                                result={result}
+                                officer={officer}
+                                countryName={selectedCountry?.name ?? destination}
+                                consulate={consulate}
+                                ticket={ticket}
+                                onRetry={handleRetry}
+                            />
+                        )}
                     </div>
 
                     <div className="flex shrink-0 items-center justify-center gap-4 py-2 sm:py-3">
-                        {status === 'disconnected' ? (
+                        {phase === 'result' ? null : status === 'disconnected' ? (
                             <button
                                 onClick={handleStart}
-                                className="group flex h-14 items-center gap-3 rounded-full bg-lp-navy pl-2 pr-8 text-sm font-semibold text-white transition-[background-color,box-shadow,transform] hover:bg-lp-navy-2 hover:shadow-[0_16px_40px_-12px_rgba(8,32,26,0.55)] motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lp-azure focus-visible:ring-offset-2 focus-visible:ring-offset-lp-page sm:h-16 sm:text-base"
+                                disabled={!selectedCountry}
+                                className="group flex h-14 items-center gap-3 rounded-full bg-lp-navy pl-2 pr-8 text-sm font-semibold text-white transition-[background-color,box-shadow,transform] hover:bg-lp-navy-2 hover:shadow-[0_16px_40px_-12px_rgba(8,32,26,0.55)] motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lp-azure focus-visible:ring-offset-2 focus-visible:ring-offset-lp-page sm:h-16 sm:text-base disabled:cursor-not-allowed disabled:opacity-50"
                             >
                                 <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-[#8FCDAF] sm:h-12 sm:w-12">
                                     <PhoneCall className="h-4 w-4 sm:h-5 sm:w-5" />
                                 </span>
-                                Start Interview
+                                Step up to the window
                             </button>
                         ) : (
                             <button
@@ -282,7 +338,7 @@ export default function App() {
                                 <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 sm:h-12 sm:w-12">
                                     <Phone className="h-4 w-4 rotate-[135deg] sm:h-5 sm:w-5" />
                                 </span>
-                                Terminate Session
+                                Leave the window
                             </button>
                         )}
                     </div>
@@ -424,4 +480,8 @@ export default function App() {
             </main>
         </div>
     );
+}
+
+function newTicket() {
+    return `${"ABCDEFGH"[Math.floor(Math.random() * 8)]}-${100 + Math.floor(Math.random() * 900)}`;
 }
