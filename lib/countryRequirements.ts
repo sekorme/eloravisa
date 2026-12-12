@@ -45,6 +45,10 @@ export interface CountryRequirement {
   validity: string
   documents: RequirementDocument[]
   funds: FundsGuidance | null
+  /** Months of bank statement history the embassy expects; null = not stated (Elora's default applies). */
+  statementMonths?: number | null
+  /** How recent the statement's last entry must be when you submit, in days; null = not stated. */
+  statementMaxAgeDays?: number | null
   embassies: RequirementEmbassy[]
   tips: string[]
   officialUrl: string
