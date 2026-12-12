@@ -3,7 +3,7 @@ import "server-only";
 import { db } from "@/firebase/admin";
 import { notifyUser } from "@/lib/notifyServer";
 import { getRequiredDocuments } from "@/utils/documentConfig";
-import { computeReadiness, documentValidity, interviewScoresFrom, type ReviewFacts } from "@/lib/visaReadiness";
+import { computeReadiness, documentValidity, interviewScoresFrom, profileFacts, type ReviewFacts } from "@/lib/visaReadiness";
 import { SELF, activeMemberOf, sessionBelongsTo } from "@/lib/family";
 
 /**
@@ -35,6 +35,7 @@ export async function loadReadiness(uid: string, user: FirebaseFirestore.Documen
     interviewScores: interviewScoresFrom(sessions.docs.map((d) => d.data()).filter((s) => sessionBelongsTo(s, activeMemberOf(user)))),
     appointmentAt: user.appointment?.atMs ?? null,
     now,
+    ...profileFacts(user),
   });
 }
 
@@ -99,6 +100,7 @@ async function remindInactiveMembers(now: number, sent: { uid: string; kind: Kin
         interviewScores: interviewScoresFrom(sessions.docs.map((d) => d.data()).filter((x) => sessionBelongsTo(x, memberId))),
         appointmentAt: appt.atMs,
         now,
+        ...profileFacts(stash),
       });
       const name = memberId === SELF ? null : stash.fullName ?? (user.familyRoster ?? []).find((m: { id: string }) => m.id === memberId)?.name ?? "Your family member";
       await sendReminder(doc.id, appt, readiness, window.kind, name);

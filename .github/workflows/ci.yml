@@ -1,4 +1,5 @@
-# Fast checks on every pull request and every push to main.
+# Fast checks on every pull request and every push to main: types, unit
+# tests (Vitest, *.test.ts) and lint.
 #
 # The full `next build` is not repeated here: Vercel already builds every
 # push and pull request (with the real environment variables), and a failed
@@ -44,6 +45,9 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Unit tests
+        run: npm test
 
       - name: Lint changed files
         env:

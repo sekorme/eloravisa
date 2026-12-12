@@ -46,6 +46,8 @@ export async function recordOutcome(uid: string, status: OutcomeStatus, extras: 
     visaType,
     planId: user.planId ?? "free",
     readinessScore: readiness?.score ?? null,
+    // Which formula produced readinessScore (lib/visaReadiness.ts READINESS_VERSION).
+    readinessVersion: readiness?.version ?? null,
     appointmentAt: appointment?.atMs ?? null,
     embassy: appointment?.embassy ?? null,
     updatedAt: FieldValue.serverTimestamp(),

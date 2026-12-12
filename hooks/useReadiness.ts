@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useDashboardData } from "@/context/DashboardDataContext"
 import { getRequiredDocuments } from "@/utils/documentConfig"
-import { computeReadiness, interviewScoresFrom, type ReviewFacts } from "@/lib/visaReadiness"
+import { computeReadiness, interviewScoresFrom, profileFacts, type ReviewFacts } from "@/lib/visaReadiness"
 
 /** users/{uid}.appointment, written from the appointment page. */
 export interface Appointment {
@@ -40,6 +40,7 @@ export function useReadiness() {
       interviewScores: interviewScoresFrom(interviewSessions as { date?: unknown; feedback?: { overallScore?: number } }[]),
       appointmentAt: appointment?.atMs ?? null,
       now,
+      ...profileFacts(userData),
     })
   }, [userData, reviews, interviewSessions, appointment, now])
 
