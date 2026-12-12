@@ -184,7 +184,7 @@ export default function MockVisaInterviewPage() {
                             </div>
                         </div>
 
-                        <div className="history-section">
+                        <div id="history" className="history-section scroll-mt-24">
                             <InterviewHistory />
                         </div>
                     </div>
