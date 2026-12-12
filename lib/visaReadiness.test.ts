@@ -58,7 +58,7 @@ const ids = (r: ReturnType<typeof computeReadiness>) => r.nextSteps.map((s) => s
 describe("computeReadiness v2", () => {
   it("stamps the formula version", () => {
     expect(computeReadiness(input()).version).toBe(READINESS_VERSION)
-    expect(READINESS_VERSION).toBe(2)
+    expect(READINESS_VERSION).toBe(3)
   })
 
   it("scores an empty profile 0 and starts with uploads", () => {
@@ -230,3 +230,52 @@ describe("profileFacts", () => {
     expect(profileFacts({ financialAnalysis: { coverage: "covered" } }).finances).toBeNull()
   })
 })
+
+describe("finances from statement checks (v3)", () => {
+  const checks = (statuses: ("pass" | "warn" | "fail" | "unknown")[]) =>
+    statuses.map((status, i): NonNullable<FinanceFacts["checks"]>[number] => ({ id: ["funds", "history", "recency", "holder", "stability", "readability"][i], status, title: `T${i}`, detail: `D${i}` }))
+
+  it("averages pass 100, warning 60, fail 0 and ignores unknown rows", () => {
+    expect(financeScore(funds({ checks: checks(["pass", "pass", "pass", "pass", "pass", "pass"]) }))).toBe(100)
+    expect(financeScore(funds({ checks: checks(["pass", "warn", "fail", "unknown", "unknown", "unknown"]) }))).toBe(53)
+    expect(financeScore(funds({ checks: checks(["unknown", "unknown"]) }))).toBe(60)
+  })
+
+  it("still caps a stale check", () => {
+    const stale = funds({ checks: checks(["pass", "pass"]), statementUploadedAt: NOW, analysedAt: NOW - DAY })
+    expect(financeScore(stale)).toBe(40)
+  })
+
+  it("turns failed and warned rows into steps, using the check's fix", () => {
+    const c = checks(["pass", "fail", "warn", "pass", "warn", "pass"])
+    c[1].fix = { label: "Get a 6-month statement from your bank", href: "/dashboard/application" }
+    const r = computeReadiness(perfect({ finances: funds({ checks: c }) }))
+    expect(ids(r)).toEqual(["funds-history", "funds-recency", "funds-stability"])
+    expect(r.nextSteps[0].label).toBe("Get a 6-month statement from your bank")
+    expect(r.nextSteps.find((s) => s.id === "funds-recency")?.label).toBe("Get an updated statement before your appointment")
+  })
+
+  it("names the gap once when funds are short", () => {
+    const c = checks(["fail", "pass", "pass", "pass", "pass", "pass"])
+    const r = computeReadiness(perfect({ finances: funds({ coverage: "short", shortfall: 2_500, checks: c }) }))
+    expect(ids(r)).toEqual(["funds-short"])
+  })
+
+  it("reads checks from the saved analysis and drops malformed rows and off-site links", () => {
+    const { finances } = profileFacts({
+      financialAnalysis: {
+        coverage: "covered",
+        analysedAt: 1,
+        checks: [
+          { id: "history", status: "fail", title: "t", detail: "d", fix: { label: "l", href: "/dashboard/application" } },
+          { id: "holder", status: "warn", title: "t", detail: "d", fix: { label: "l", href: "https://evil.example" } },
+          { id: "x", status: "bogus" },
+        ],
+      },
+    })
+    expect(finances?.checks).toHaveLength(2)
+    expect(finances?.checks?.[0].fix?.href).toBe("/dashboard/application")
+    expect(finances?.checks?.[1].fix).toBeUndefined()
+  })
+})
+

@@ -18,6 +18,8 @@ function toRequirement(id: string, d: FirebaseFirestore.DocumentData): CountryRe
     validity: d.validity ?? "",
     documents: list(d.documents),
     funds: d.funds && typeof d.funds.amount === "number" ? d.funds : null,
+    statementMonths: typeof d.statementMonths === "number" && d.statementMonths > 0 ? d.statementMonths : null,
+    statementMaxAgeDays: typeof d.statementMaxAgeDays === "number" && d.statementMaxAgeDays > 0 ? d.statementMaxAgeDays : null,
     embassies: list(d.embassies),
     tips: list(d.tips),
     officialUrl: d.officialUrl ?? "",

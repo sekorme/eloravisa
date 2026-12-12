@@ -15,8 +15,9 @@
  * from different formulas are never compared as if on one scale.
  *   1: documents 35%, reviews 35%, interview 30%
  *   2: documents, reviews, finances and interview 25% each, refusal penalty
+ *   3: finances from the statement checks (pass/warning/fail) when present
  */
-export const READINESS_VERSION = 2
+export const READINESS_VERSION = 3
 
 export interface RequiredDocument {
   key: string
@@ -44,6 +45,8 @@ export interface FinanceFacts {
   analysedAt: number
   /** When the statement on file was uploaded; after analysedAt means the check is out of date. */
   statementUploadedAt: number | null
+  /** Per-rule results (lib/statementChecks.ts); absent on funds checks run before they existed. */
+  checks?: { id: string; status: "pass" | "warn" | "fail" | "unknown"; title: string; detail: string; fix?: { label: string; href: string } }[]
 }
 
 /** Visa history from onboarding and the refusal recovery plan. */
@@ -133,6 +136,8 @@ const FLAG_PENALTY = { high: 15, medium: 5, low: 0 }
 const STALE_FINANCES_CAP = 40
 /** Coverage unknown (e.g. no exchange rate): partial credit for having checked. */
 const UNKNOWN_COVERAGE_SCORE = 60
+/** Statement check results as points; unknown rows don't count either way. */
+const CHECK_POINTS = { pass: 100, warn: 60, fail: 0 } as const
 
 /**
  * How long a document stays acceptable, by key. Embassies differ; these are
@@ -203,6 +208,11 @@ const isNameFlagExplained = (flag: { kind: string }, f: FinanceFacts) => flag.ki
 /** 0-100 for the finances part, from the latest funds check. */
 export function financeScore(f: FinanceFacts | null | undefined): number {
   if (!f) return 0
+  if (f.checks?.length) {
+    const known = f.checks.filter((c) => c.status !== "unknown") as { status: keyof typeof CHECK_POINTS }[]
+    const score = known.length ? Math.round(known.reduce((s, c) => s + CHECK_POINTS[c.status], 0) / known.length) : UNKNOWN_COVERAGE_SCORE
+    return isStale(f) ? Math.min(score, STALE_FINANCES_CAP) : score
+  }
   let base: number
   if (f.coverage === "covered") base = 100
   else if (f.coverage === "short" && f.required && f.required.amount > 0 && typeof f.shortfall === "number") {
@@ -289,6 +299,25 @@ export function computeReadiness(input: ReadinessInput): ReadinessResult {
     if (isStale(finances)) {
       steps.push({ id: "funds-recheck", label: "Re-run your funds check", detail: "You uploaded a new statement after your last check.", impact: fundsGain(100), href: "/dashboard/finances" })
     }
+    if (finances.checks?.length) {
+      const known = finances.checks.filter((c) => c.status !== "unknown").length || 1
+      for (const c of finances.checks) {
+        if (c.status !== "fail" && c.status !== "warn") continue
+        if (c.id === "funds" && finances.coverage === "short") continue // funds-short below names the gap
+        const label =
+          c.fix?.label ??
+          (c.id === "recency" ? "Get an updated statement before your appointment"
+            : c.id === "stability" ? "Be ready to explain your statement"
+            : c.title)
+        steps.push({
+          id: `funds-${c.id}`,
+          label,
+          detail: c.detail,
+          impact: ((CHECK_POINTS.pass - CHECK_POINTS[c.status]) / known) * WEIGHTS.finances,
+          href: c.fix?.href ?? "/dashboard/finances",
+        })
+      }
+    }
     if (finances.coverage === "short") {
       const gap = finances.shortfall && finances.shortfall > 0 ? money(finances.shortfall, finances.required?.currency ?? finances.currency) : null
       steps.push({
@@ -298,7 +327,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessResult {
         impact: fundsGain(100),
         href: "/dashboard/statement-builder",
       })
-    } else if (finances.coverage === "unknown") {
+    } else if (finances.coverage === "unknown" && !finances.checks?.length) {
       steps.push({
         id: "check-funds-currency",
         label: "Check your balance against the requirement",
@@ -307,7 +336,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessResult {
         href: "/dashboard/finances",
       })
     }
-    if (finances.flags.some((f) => isNameFlagExplained(f, finances))) {
+    if (!finances.checks?.length && finances.flags.some((f) => isNameFlagExplained(f, finances))) {
       steps.push({
         id: "funds-sponsor",
         label: "Add a sponsor letter",
@@ -316,7 +345,7 @@ export function computeReadiness(input: ReadinessInput): ReadinessResult {
         href: "/dashboard/draft",
       })
     }
-    for (const flag of finances.flags.filter((f) => f.severity === "high" && !isNameFlagExplained(f, finances))) {
+    for (const flag of finances.checks?.length ? [] : finances.flags.filter((f) => f.severity === "high" && !isNameFlagExplained(f, finances))) {
       steps.push({
         id: `check-flag-${flag.kind}`,
         label: flag.kind === "large_deposit" ? "Be ready to explain a large deposit" : "Be ready to explain your statement",
@@ -397,6 +426,19 @@ export function profileFacts(profile: Record<string, unknown> | null | undefined
       sponsored: Boolean((fa.input?.fundedBy && fa.input.fundedBy !== "self") || (typeof onboarding.sponsor === "string" && onboarding.sponsor !== "" && onboarding.sponsor !== "Self")),
       analysedAt: fa.analysedAt,
       statementUploadedAt: Number.isFinite(uploadedAt) ? uploadedAt : null,
+      ...(Array.isArray(fa.checks)
+        ? {
+            checks: fa.checks
+              .filter((c: any) => c && typeof c.id === "string" && ["pass", "warn", "fail", "unknown"].includes(c.status)) // eslint-disable-line @typescript-eslint/no-explicit-any
+              .map((c: any) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+                id: c.id,
+                status: c.status,
+                title: String(c.title ?? ""),
+                detail: String(c.detail ?? ""),
+                ...(c.fix && typeof c.fix.href === "string" && c.fix.href.startsWith("/") ? { fix: { label: String(c.fix.label ?? ""), href: c.fix.href } } : {}),
+              })),
+          }
+        : {}),
     }
   }
 

@@ -96,6 +96,16 @@ export default async function RequirementPage({ params }: Props) {
                   </span>
                 </p>
                 {entry.funds.notes && <p className="mt-2 text-muted-foreground">{entry.funds.notes}</p>}
+                {(entry.statementMonths || entry.statementMaxAgeDays) && (
+                  <p className="mt-2 text-muted-foreground">
+                    Bank statements:{" "}
+                    {[
+                      entry.statementMonths ? `${entry.statementMonths} months of history` : null,
+                      entry.statementMaxAgeDays ? `no older than ${entry.statementMaxAgeDays} days when you apply` : null,
+                    ].filter(Boolean).join(", ")}
+                    .
+                  </p>
+                )}
               </Section>
             )}
             {entry.tips.length > 0 && (
