@@ -20,7 +20,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { InterviewFeedback, Feedback } from "./InterviewFeedback"
 import { SessionInsights, DecisionBadge, type SessionFeedbackV2, type SessionTurn } from "./SessionInsights"
 import { rescoreInterviewSession } from "@/action/interviewSessions"
 import { auth, db } from '@/firebase/client'
@@ -41,16 +40,7 @@ interface InterviewRecord {
   durationSec?: number | null
   scoringStatus?: "scored" | "failed" | "insufficient"
   transcript?: SessionTurn[]
-  feedback?: SessionFeedbackV2 & {
-    clarityScore?: number
-    consistencyScore?: number
-    confidenceScore?: number
-    overallScore?: number
-    summary?: string
-    strengths?: string[]
-    weaknesses?: string[]
-    recommendations?: string[]
-  }
+  feedback?: SessionFeedbackV2
 }
 
 export function InterviewHistory() {
@@ -135,23 +125,6 @@ export function InterviewHistory() {
     } catch (error) {
       console.error("Error deleting interview:", error)
       toast.error("Failed to delete interview")
-    }
-  }
-
-  // Helper to map Firestore data to Feedback component props
-  const mapToFeedbackProps = (record: InterviewRecord): Feedback => {
-    const fb = record.feedback || {}
-    return {
-      scores: {
-        clarity: fb.clarityScore || fb.overallScore || 0,
-        consistency: fb.consistencyScore || fb.overallScore || 0,
-        confidence: fb.confidenceScore || fb.overallScore || 0,
-        overall: fb.overallScore || 0
-      },
-      summary: fb.summary,
-      strengths: fb.strengths || [],
-      weaknesses: fb.weaknesses || [],
-      recommendations: fb.recommendations || []
     }
   }
 
@@ -245,10 +218,13 @@ export function InterviewHistory() {
                   {rescoringId === item.id ? "Scoring..." : "Score this interview"}
                 </button>
               ) : (
-              <div className="pt-2 flex items-center justify-between border-t border-lp-line">
-                <span className="font-display text-[10px] font-medium uppercase tracking-[0.16em] text-lp-muted">View Details</span>
+              <button type="button" onClick={(event) => { event.stopPropagation(); setSelectedInterview(item) }}
+                className="flex w-full items-center justify-between border-t border-lp-line pt-2 text-left">
+                <span className="font-display text-[10px] font-medium uppercase tracking-[0.16em] text-lp-muted">
+                  {item.feedback?.questions?.length ? "Review & practice" : "View details"}
+                </span>
                 <ChevronRight size={14} className="text-lp-muted/60 group-hover:text-lp-azure group-hover:translate-x-1 transition-all" />
-              </div>
+              </button>
               )}
             </CardContent>
           </Card>
@@ -257,13 +233,13 @@ export function InterviewHistory() {
 
       {/* Details Dialog */}
       <Dialog open={!!selectedInterview} onOpenChange={(open) => !open && setSelectedInterview(null)}>
-        <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-auto border-none p-0 bg-transparent">
-          <DialogHeader className="sr-only">
-            <DialogTitle>Interview Feedback</DialogTitle>
+        <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl border-lp-line bg-lp-card p-0 text-lp-fg sm:max-w-[800px]">
+          <DialogHeader className="border-b border-lp-line py-4 pr-12 pl-4 text-left sm:pl-6">
+            <DialogTitle>Interview feedback</DialogTitle>
           </DialogHeader>
           {selectedInterview && (
-             <div className="p-4 md:p-6 bg-lp-card rounded-2xl shadow-2xl border border-lp-line space-y-6">
-                <div className="flex items-center justify-between border-b border-lp-line pb-4">
+             <div className="min-w-0 space-y-6 overflow-y-auto overscroll-contain p-4 md:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lp-line pb-4">
                     <div>
                         <div className="flex flex-wrap items-center gap-2 mb-1">
                             <h3 className="font-display font-semibold text-lg tracking-[-0.02em] text-lp-fg">Session Details</h3>
@@ -291,16 +267,7 @@ export function InterviewHistory() {
                 </div>
 
                 {selectedInterview.feedback ? (
-                  <>
-                    <SessionInsights feedback={selectedInterview.feedback} />
-                    <InterviewFeedback 
-                        interview={{
-                            ...selectedInterview,
-                            feedback: mapToFeedbackProps(selectedInterview)
-                        }} 
-                        onRestart={() => setSelectedInterview(null)} 
-                    />
-                  </>
+                  <SessionInsights sessionId={selectedInterview.id} feedback={selectedInterview.feedback} />
                 ) : (
                   <div className="flex flex-col items-center gap-3 rounded-2xl border border-lp-line bg-lp-card-2 p-8 text-center">
                     <p className="font-display text-lg font-semibold tracking-[-0.02em]">
@@ -319,7 +286,7 @@ export function InterviewHistory() {
                   </div>
                 )}
                 {/* Transcript last, after the feedback it supports */}
-                <SessionInsights transcript={selectedInterview.transcript} />
+                <SessionInsights sessionId={selectedInterview.id} transcript={selectedInterview.transcript} />
              </div>
           )}
         </DialogContent>

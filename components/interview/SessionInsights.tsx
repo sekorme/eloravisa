@@ -2,23 +2,25 @@
 
 import { useState } from "react"
 import { BadgeCheck, ChevronDown, Eye, Flag, MessagesSquare, XCircle, HelpCircle } from "lucide-react"
+import { AnswerPractice } from "./AnswerPractice"
+import type { SessionQuestion } from "@/lib/interviewCoaching"
 import { cn } from "@/lib/utils"
 
 // Consular-specific parts of a saved interview session (schemaVersion 2,
 // written by action/interviewSessions.ts). Every section is optional so
 // older sessions without these fields simply render less.
 
-export interface SessionQuestion {
-  question: string
-  answer: string
-  rating: number
-  issue?: string
-  betterAnswer?: string
-}
-
 export interface SessionFeedbackV2 {
   decision?: "approved" | "refused" | "undecided"
   decisionReason?: string
+  overallScore?: number
+  clarityScore?: number
+  consistencyScore?: number
+  confidenceScore?: number
+  summary?: string
+  strengths?: string[]
+  weaknesses?: string[]
+  recommendations?: string[]
   intentScore?: number
   financialScore?: number
   tiesScore?: number
@@ -69,19 +71,62 @@ function ScoreBar({ label, value }: { label: string; value: number }) {
   )
 }
 
-export function SessionInsights({ feedback, transcript }: { feedback?: SessionFeedbackV2 | null; transcript?: SessionTurn[] }) {
+export function SessionInsights({ sessionId, feedback, transcript }: {
+  sessionId: string
+  feedback?: SessionFeedbackV2 | null
+  transcript?: SessionTurn[]
+}) {
   const [showTranscript, setShowTranscript] = useState(false)
   const fb = feedback || {}
   const dims = [
+    { label: "Answer clarity", value: fb.clarityScore },
+    { label: "Consistency", value: fb.consistencyScore },
+    { label: "Directness", value: fb.confidenceScore },
     { label: "Intent to return", value: fb.intentScore },
-    { label: "Financial credibility", value: fb.financialScore },
+    { label: "Funding explanation", value: fb.financialScore },
     { label: "Ties to home country", value: fb.tiesScore },
     { label: "Purpose of travel", value: fb.purposeScore },
   ].filter((d): d is { label: string; value: number } => typeof d.value === "number")
   const turns = (transcript || []).filter((t) => t?.text)
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5 text-lp-fg [overflow-wrap:anywhere]">
+      {feedback && (
+        <section className="space-y-4 rounded-2xl border border-lp-line bg-lp-card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-lg font-semibold tracking-tight">Interview preparation</h3>
+            {typeof fb.overallScore === "number" && (
+              <p className="font-display font-semibold tabular-nums text-lp-azure">
+                <span className="text-3xl">{fb.overallScore}</span> / 100
+              </p>
+            )}
+          </div>
+          {fb.summary && <p className="text-sm leading-relaxed">{fb.summary}</p>}
+          {dims.length > 0 && (
+            <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+              {dims.map((d) => <ScoreBar key={d.label} {...d} />)}
+            </div>
+          )}
+          <p className="text-xs leading-relaxed text-lp-muted">
+            These practice scores reflect the content of your answers. They cannot predict visa approval. Accent and grammar do not affect your score.
+          </p>
+        </section>
+      )}
+
+      {!!fb.questions?.length && <AnswerPractice key={sessionId} sessionId={sessionId} questions={fb.questions} />}
+
+      {[
+        { title: "What worked", items: fb.strengths },
+        { title: "Where to improve", items: fb.weaknesses },
+        { title: "What to practice next", items: fb.recommendations },
+      ].map(({ title, items }) => items?.length ? (
+        <section key={title} className="rounded-2xl border border-lp-line bg-lp-card p-4">
+          <h3 className="font-display font-semibold">{title}</h3>
+          <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-relaxed marker:text-lp-azure">
+            {items.map((item, i) => <li key={i}>{item}</li>)}
+          </ul>
+        </section>
+      ) : null)}
       {(fb.decision === "approved" || fb.decision === "refused" || fb.decision === "undecided") && (
         <div
           className={cn(
@@ -99,21 +144,12 @@ export function SessionInsights({ feedback, transcript }: { feedback?: SessionFe
           </span>
           <div>
             <p className={cn("font-display text-[10px] font-medium uppercase tracking-[0.18em]", fb.decision === "approved" ? "text-white/60" : "opacity-70")}>
-              Officer&apos;s decision
+              Practice decision
             </p>
             <p className="mt-0.5 font-display text-lg font-semibold tracking-[-0.02em]">
               {fb.decision === "approved" ? "Visa approved" : fb.decision === "refused" ? "Visa refused" : "No decision given"}
             </p>
             {fb.decisionReason && <p className={cn("mt-1 text-sm leading-relaxed", fb.decision === "approved" ? "text-white/75" : "opacity-85")}>{fb.decisionReason}</p>}
-          </div>
-        </div>
-      )}
-
-      {dims.length > 0 && (
-        <div className="rounded-2xl border border-lp-line bg-lp-card p-5">
-          <p className={cn(LABEL, "mb-4")}>What the officer weighs</p>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {dims.map((d) => <ScoreBar key={d.label} {...d} />)}
           </div>
         </div>
       )}
@@ -140,36 +176,6 @@ export function SessionInsights({ feedback, transcript }: { feedback?: SessionFe
               </ul>
             </div>
           )}
-        </div>
-      )}
-
-      {(fb.questions?.length ?? 0) > 0 && (
-        <div className="rounded-2xl border border-lp-line bg-lp-card p-5">
-          <p className={cn(LABEL, "mb-4")}>Question by question</p>
-          <ol className="space-y-3">
-            {fb.questions!.map((q, i) => (
-              <li key={i} className="rounded-xl border border-lp-line bg-lp-card-2 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <p className="font-display text-sm font-semibold leading-snug tracking-[-0.01em]">
-                    <span className="mr-2 text-lp-muted">{String(i + 1).padStart(2, "0")}</span>{q.question}
-                  </p>
-                  <span className="flex shrink-0 gap-0.5" aria-label={`Rated ${q.rating} out of 5`}>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <span key={n} className={cn("h-1.5 w-3 rounded-full", n <= q.rating ? (q.rating >= 4 ? "bg-lp-azure" : q.rating === 3 ? "bg-amber-500" : "bg-red-500") : "bg-lp-sky")} />
-                    ))}
-                  </span>
-                </div>
-                <p className="mt-2 text-sm text-lp-muted"><span className="font-semibold text-lp-fg/80">You: </span>{q.answer}</p>
-                {q.issue && <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">{q.issue}</p>}
-                {q.betterAnswer && (
-                  <p className="mt-3 rounded-lg bg-lp-sky p-3 text-sm text-lp-fg/90">
-                    <span className="mb-1 block font-display text-[10px] font-medium uppercase tracking-[0.16em] text-lp-azure">Stronger answer</span>
-                    {q.betterAnswer}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ol>
         </div>
       )}
 

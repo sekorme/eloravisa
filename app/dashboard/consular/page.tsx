@@ -134,7 +134,7 @@ export default function App() {
             endedAt,
             scoring: "pending",
         });
-        const finish = (patch: Partial<InterviewResult>) => setResult((r) => (r ? { ...r, ...patch } : r));
+        const finish = (patch: Partial<InterviewResult>) => setResult((r) => (r?.endedAt === endedAt ? { ...r, ...patch } : r));
         try {
             const idToken = await auth.currentUser.getIdToken();
             const saved = await saveInterviewSession(idToken, {
@@ -153,9 +153,9 @@ export default function App() {
                 toast.error(saved.error);
                 finish({ scoring: "failed" });
             } else if (saved.scoringStatus === "scored" && saved.feedback) {
-                finish({ scoring: "scored", feedback: saved.feedback });
+                finish({ scoring: "scored", sessionId: saved.id, feedback: saved.feedback, transcript: record.turns });
             } else {
-                finish({ scoring: "saved" });
+                finish({ scoring: saved.scoringStatus === "insufficient" ? "insufficient" : "saved" });
             }
         } catch (err) {
             console.warn("Failed to save interview session:", err);
