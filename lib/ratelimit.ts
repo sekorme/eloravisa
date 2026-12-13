@@ -29,6 +29,13 @@ const LIMITERS = {
               prefix: "ratelimit:ai-generation",
           })
         : null,
+    interviewCheckpoint: redis
+        ? new Ratelimit({
+              redis,
+              limiter: Ratelimit.slidingWindow(90, "10 m"),
+              prefix: "ratelimit:interview-checkpoint",
+          })
+        : null,
     geminiSession: redis
         ? new Ratelimit({
               redis,

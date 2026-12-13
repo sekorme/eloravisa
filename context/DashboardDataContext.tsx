@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react"
 import { auth, db } from "@/firebase/client"
-import { doc, onSnapshot, collection } from "firebase/firestore"
+import { doc, onSnapshot, collection, type DocumentData } from "firebase/firestore"
 import { onAuthStateChanged } from "firebase/auth"
 import { activeMemberOf, sessionBelongsTo } from "@/lib/family"
 
@@ -24,7 +24,7 @@ export interface InterviewSessionDoc {
 }
 
 interface DashboardData {
-    userData: Record<string, any> | null
+    userData: DocumentData | null
     reviews: ReviewDoc[]
     interviewSessions: InterviewSessionDoc[]
     loading: boolean
@@ -44,7 +44,7 @@ const DashboardDataContext = createContext<DashboardData>({
 // Firestore connections and billed reads per dashboard load. This provider
 // subscribes once and every widget reads from context instead.
 export function DashboardDataProvider({ children }: { children: React.ReactNode }) {
-    const [userData, setUserData] = useState<Record<string, any> | null>(null)
+    const [userData, setUserData] = useState<DocumentData | null>(null)
     const [reviews, setReviews] = useState<ReviewDoc[]>([])
     const [interviewSessions, setInterviewSessions] = useState<InterviewSessionDoc[]>([])
     const [loading, setLoading] = useState(true)
@@ -89,7 +89,7 @@ export function DashboardDataProvider({ children }: { children: React.ReactNode 
 
     // Family accounts: only the active applicant's interviews (lib/family.ts).
     const member = activeMemberOf(userData)
-    const memberSessions = interviewSessions.filter((s) => sessionBelongsTo(s, member))
+    const memberSessions = interviewSessions.filter((s) => s.status !== "checkpoint" && sessionBelongsTo(s, member))
 
     return (
         <DashboardDataContext.Provider value={{ userData, reviews, interviewSessions: memberSessions, loading }}>

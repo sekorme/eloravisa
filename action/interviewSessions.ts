@@ -8,6 +8,7 @@ import { verifyActionUser } from "@/lib/actionAuth";
 import { TOKEN_COSTS } from "@/lib/billing/plans";
 import { getRequiredDocuments } from "@/utils/documentConfig";
 import { LANGUAGE_FAIRNESS } from "@/lib/languageFairness";
+import type { InterviewCheckpoint } from "@/lib/geminiSession";
 import { activeMemberOf, sessionBelongsTo } from "@/lib/family";
 import { readRevisionReview, validRevision } from "@/lib/interviewCoaching";
 
@@ -29,6 +30,7 @@ export interface SessionTurn {
 
 export interface SaveSessionInput {
   mode: InterviewMode;
+  checkpoint?: InterviewCheckpoint;
   transcript: SessionTurn[];
   destination?: string;
   visaType?: string;
@@ -215,6 +217,44 @@ async function scoreSafely(transcript: SessionTurn[], ctx: Parameters<typeof sco
   }
 }
 
+function validCheckpoint(checkpoint: InterviewCheckpoint, uid: string, memberId: string) {
+  return checkpoint.uid === uid && checkpoint.memberId === memberId &&
+    typeof checkpoint.id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(checkpoint.id);
+}
+
+// Both writes target the same history entry. An older network request must
+// never replace a longer transcript, a scored report or another applicant.
+async function writeCheckpoint(checkpoint: InterviewCheckpoint, data: FirebaseFirestore.DocumentData) {
+  const ref = db.collection("users").doc(checkpoint.uid).collection("interview_sessions").doc("live_" + checkpoint.id);
+  return db.runTransaction(async (tx) => {
+    const existing = (await tx.get(ref)).data();
+    if (existing) {
+      if (!sessionBelongsTo(existing, checkpoint.memberId) || existing.status !== "checkpoint" || existing.feedback) return null;
+      if (data.status === "checkpoint" && existing.revision >= data.revision) return ref;
+    }
+    tx.set(ref, data);
+    return ref;
+  });
+}
+
+export async function checkpointInterview(idToken: string, input: SaveSessionInput, revision: number) {
+  const user = await verifyActionUser(idToken);
+  if (!user || input?.mode !== "consular" || !input.checkpoint || !Number.isSafeInteger(revision) || revision < 1) return false;
+  const limit = await checkRateLimit("interviewCheckpoint", user.uid);
+  if (!limit.success) return false;
+  const profile = (await db.collection("users").doc(user.uid).get()).data();
+  const memberId = activeMemberOf(profile);
+  if (!profile || !validCheckpoint(input.checkpoint, user.uid, memberId)) return false;
+  const transcript = cleanTranscript(input.transcript);
+  if (!transcript.length) return false;
+  const now = Date.now();
+  return !!await writeCheckpoint(input.checkpoint, {
+    schemaVersion: SCHEMA_VERSION, memberId, mode: "consular", status: "checkpoint", revision,
+    date: new Date(now).toISOString(), transcript, turnCount: transcript.length,
+    destination: str(input.destination, 80), visaType: str(input.visaType, 40), consulate: str(input.consulate, 120),
+  });
+}
+
 /** Scores an interview transcript server-side and saves it to the user's history. */
 export async function saveInterviewSession(idToken: string, input: SaveSessionInput) {
   const user = await verifyActionUser(idToken);
@@ -228,6 +268,9 @@ export async function saveInterviewSession(idToken: string, input: SaveSessionIn
   if (transcript.length === 0) return { success: false as const, error: "No conversation to save." };
 
   const applicant = await loadApplicantContext(user.uid);
+  if (input.checkpoint && (mode !== "consular" || !validCheckpoint(input.checkpoint, user.uid, applicant.memberId))) {
+    return { success: false as const, error: "Switch back to the original applicant to save this interview." };
+  }
   const destination = str(input?.destination, 80) || applicant.destination;
   const visaType = str(input?.visaType, 40) || applicant.visaType;
   const consulate = str(input?.consulate, 120);
@@ -242,7 +285,7 @@ export async function saveInterviewSession(idToken: string, input: SaveSessionIn
 
   const { feedback, scoringStatus } = await scoreSafely(transcript, { ...applicant, mode, destination, visaType, consulate, officerDecision });
 
-  const ref = await db.collection("users").doc(user.uid).collection("interview_sessions").add({
+  const report = {
     schemaVersion: SCHEMA_VERSION,
     memberId: applicant.memberId,
     mode,
@@ -263,7 +306,11 @@ export async function saveInterviewSession(idToken: string, input: SaveSessionIn
     transcript,
     feedback,
     scoringStatus,
-  });
+  };
+  const ref = input.checkpoint
+    ? await writeCheckpoint(input.checkpoint, report)
+    : await db.collection("users").doc(user.uid).collection("interview_sessions").add(report);
+  if (!ref) return { success: false as const, error: "This interview is already saved. Check your history." };
 
   return { success: true as const, id: ref.id, feedback, scoringStatus };
 }
@@ -289,6 +336,10 @@ export async function rescoreInterviewSession(idToken: string, sessionId: string
 
   const transcript = cleanTranscript(data.transcript);
   const applicant = await loadApplicantContext(user.uid);
+  if (!sessionBelongsTo(data, applicant.memberId)) return { success: false as const, error: "Switch to the original applicant first." };
+  if (data.status === "checkpoint" && Date.now() - Date.parse(data.date) < 10 * 60_000) {
+    return { success: false as const, error: "This interview may still be running. Try again in ten minutes." };
+  }
   const mode: InterviewMode = ["consular", "voice", "text"].includes(data.mode) ? data.mode : "voice";
   const { feedback, scoringStatus } = await scoreSafely(transcript, {
     ...applicant,
@@ -302,7 +353,10 @@ export async function rescoreInterviewSession(idToken: string, sessionId: string
     return { success: false as const, error: scoringStatus === "insufficient" ? "Not enough conversation to score." : "Scoring failed again. Please try later." };
   }
 
-  await ref.update({ feedback, scoringStatus, schemaVersion: SCHEMA_VERSION, rescoredAt: FieldValue.serverTimestamp() });
+  await ref.update({
+    feedback, scoringStatus, schemaVersion: SCHEMA_VERSION, rescoredAt: FieldValue.serverTimestamp(),
+    ...(data.status === "checkpoint" ? { status: "completed", endedBy: "dropped" } : {}),
+  }, { lastUpdateTime: snap.updateTime! });
   return { success: true as const, feedback };
 }
 

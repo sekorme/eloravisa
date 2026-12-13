@@ -10,7 +10,7 @@ import { Loader2, Mic, PhoneCall, Phone, Eye, EyeOff, User, BotMessageSquare, Gl
 import { getCountryByName, Country } from "@/components/countries";
 import { SystemErrorModal } from "@/components/SystemErrorModal";
 import {useLiveAPI} from "@/hooks/useLiveAPI";
-import { saveInterviewSession } from "@/action/interviewSessions";
+import { checkpointInterview, saveInterviewSession } from "@/action/interviewSessions";
 import { auth } from "@/firebase/client";
 import { toast } from "sonner";
 import { useDeviceCheck } from "@/hooks/useDeviceCheck";
@@ -30,7 +30,8 @@ export default function App() {
     const [hasSelfVideo, setHasSelfVideo] = useState(false);
     const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
     const meterRef = useRef<HTMLDivElement>(null);
-    const { status, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking, getOfficerSpeech } = useLiveAPI();
+    const { status, linkState, reconnect, transcripts, error, connect, disconnect, setTranscripts, setError, destination, visaType, getSessionRecord, officer, officerSpeaking, getOfficerSpeech } = useLiveAPI();
+    const [saveDelayed, setSaveDelayed] = useState(false);
     const deviceCheck = useDeviceCheck(videoRef, meterRef);
     // Queue number, the after-interview slip, and the optional room sound.
     const [ticket, setTicket] = useState("");
@@ -104,6 +105,7 @@ export default function App() {
             // The interview opens its own camera and mic stream.
             deviceCheck.stop();
             setResult(null);
+            setSaveDelayed(false);
             // Created inside the click so the browser lets it play.
             if (ambienceOn) ambienceRef.current = createAmbience();
             try {
@@ -118,6 +120,46 @@ export default function App() {
             }
         }
     };
+
+    // Save the append-only log, independent of the short-lived captions.
+    // Keep failed writes dirty so the next tick can catch up after an outage.
+    useEffect(() => {
+        if (status !== "connected") return;
+        let cancelled = false;
+        let pending = false;
+        let lastSaved = "";
+        let revision = 0;
+        async function save() {
+            if (cancelled || pending || !navigator.onLine) return;
+            const { turns, checkpoint } = getSessionRecord();
+            const user = auth.currentUser;
+            if (!checkpoint || !turns.length || user?.uid !== checkpoint.uid) return;
+            const latest = JSON.stringify(turns);
+            if (latest === lastSaved) return;
+            pending = true;
+            try {
+                const token = await user.getIdToken();
+                if (cancelled) return;
+                const saved = await checkpointInterview(token, {
+                    mode: "consular", checkpoint, destination, visaType, transcript: turns,
+                    consulate: selectedCountry?.consulateName,
+                }, ++revision);
+                if (saved) lastSaved = latest;
+                if (!cancelled) setSaveDelayed(!saved);
+            } catch {
+                if (!cancelled) setSaveDelayed(true);
+            } finally {
+                pending = false;
+            }
+        }
+        const timer = window.setInterval(save, 10_000);
+        window.addEventListener("online", save);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+            window.removeEventListener("online", save);
+        };
+    }, [status, destination, visaType, selectedCountry, getSessionRecord]);
 
     // After hangup: score the full session server-side and save it to
     // interview history (action/interviewSessions.ts). Uses the hook's
@@ -139,6 +181,7 @@ export default function App() {
             const idToken = await auth.currentUser.getIdToken();
             const saved = await saveInterviewSession(idToken, {
                 mode: "consular",
+                checkpoint: record.checkpoint,
                 transcript: record.turns.map(({ role, text, timestamp }) => ({ role, text, timestamp })),
                 destination: selectedCountry?.name || destination || "",
                 visaType: visaType || "",
@@ -179,6 +222,13 @@ export default function App() {
     // sits in the corner, unless the self view is hidden or there is no camera.
     const selfViewFull = phase === "live" && hasSelfVideo && isCameraVisible;
     const consulate = selectedCountry?.consulateName ?? "Consulate";
+    const paused = linkState === "reconnecting" || linkState === "offline" || linkState === "paused";
+    const notice = linkState === "offline" ? "Offline. Keep this tab open. We’ll reconnect when you’re online."
+        : linkState === "reconnecting" ? "Reconnecting to your interview… No additional tokens will be used."
+        : linkState === "paused" ? "Connection paused. Retry before the session expires at 10 minutes."
+        : linkState === "restored" ? "Reconnected. Continue from your last question."
+        : linkState === "weak" ? "Connection unstable. Your interview may pause."
+        : saveDelayed ? "Transcript save delayed. We’ll retry automatically." : "";
 
     // Save on the connected → disconnected transition rather than in
     // handleStop, so sessions that end server-side (network drop, session
@@ -233,8 +283,7 @@ export default function App() {
                     {status === 'connected' ? (
                         <span className="flex items-center gap-2 rounded-full bg-lp-navy px-3.5 py-1.5 font-display text-[10px] font-medium uppercase tracking-[0.16em] text-white sm:text-[11px]">
                 <span className="h-2 w-2 rounded-full bg-[#8FCDAF] animate-pulse" />
-                <span className="hidden xs:inline">Live Session Active</span>
-                <span className="xs:hidden">Live</span>
+                <span>{paused ? "Paused" : "Live"}</span>
               </span>
                     ) : status === 'connecting' ? (
                         <span className="flex items-center gap-2 rounded-full border border-lp-line bg-lp-card px-3.5 py-1.5 font-display text-[10px] font-medium uppercase tracking-[0.16em] text-lp-fg sm:text-[11px]">
@@ -301,7 +350,7 @@ export default function App() {
                         {phase === "live" && (
                             <div className="pointer-events-none absolute left-4 right-4 top-4 z-20 flex items-start justify-between sm:left-6 sm:right-6">
                                 <div className="flex items-center gap-2 rounded-full border border-white/15 bg-lp-navy/70 px-3 py-1 font-display text-[9px] font-medium uppercase tracking-[0.14em] text-white/80 backdrop-blur sm:text-[10px]">
-                                    <Mic className="h-3 w-3 text-red-400 animate-pulse" /> Recording
+                                    {paused ? <><Loader2 className="size-3 animate-spin" /> Paused</> : <><Mic className="h-3 w-3 animate-pulse text-red-400" /> Recording</>}
                                 </div>
                                 <button
                                     onClick={() => setIsCameraVisible(!isCameraVisible)}
@@ -314,6 +363,17 @@ export default function App() {
                             </div>
                         )}
 
+                        {phase === "live" && notice && (
+                            <div role="status" className="absolute inset-x-3 top-16 z-40 mx-auto max-w-sm rounded-2xl border border-white/20 bg-lp-navy/95 p-3 text-center text-sm text-white shadow-lg">
+                                <p>{notice}</p>
+                                {linkState === "paused" && (
+                                    <button type="button" onClick={reconnect} className="mt-2 min-h-11 rounded-full bg-white px-5 font-semibold text-lp-navy">
+                                        Reconnect without charge
+                                    </button>
+                                )}
+                            </div>
+                        )}
+
                         {phase === "result" && result && (
                             <DecisionSlip
                                 result={result}
@@ -322,6 +382,7 @@ export default function App() {
                                 consulate={consulate}
                                 ticket={ticket}
                                 onRetry={handleRetry}
+                                onSaveAgain={saveSessionResults}
                             />
                         )}
                     </div>
@@ -442,7 +503,7 @@ export default function App() {
                             <h3 className="font-display text-[10px] font-medium uppercase tracking-[0.18em] text-lp-muted">Session Log</h3>
                             <div className="flex items-center gap-2">
                                 <div className="h-1.5 w-1.5 rounded-full bg-lp-azure animate-pulse"></div>
-                                <span className="font-display text-[10px] uppercase tracking-[0.14em] text-lp-azure">Live Recording</span>
+                                <span className="font-display text-[10px] uppercase tracking-[0.14em] text-lp-azure">{paused ? "Paused" : phase === "live" ? "Live recording" : "Transcript"}</span>
                             </div>
                         </div>
 

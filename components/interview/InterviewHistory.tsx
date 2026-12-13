@@ -87,6 +87,7 @@ export function InterviewHistory() {
   // Sessions whose AI scoring failed (or older ones saved without feedback)
   // can be scored again from the saved transcript.
   const canRescore = (r: InterviewRecord) =>
+    (r.status !== "checkpoint" || Date.now() - Date.parse(r.date) >= 10 * 60_000) &&
     !r.feedback && r.scoringStatus !== "insufficient" && (r.transcript?.length ?? 0) > 0
 
   const handleRescore = async (id: string) => {
@@ -176,7 +177,7 @@ export function InterviewHistory() {
                     </div>
                     {!item.feedback && (
                         <div className="font-display text-[10px] font-medium uppercase tracking-[0.14em] text-lp-muted">
-                            {item.scoringStatus === "insufficient" ? "Too short" : "Not scored"}
+                            {item.status === "checkpoint" ? "Autosaved" : item.scoringStatus === "insufficient" ? "Too short" : "Not scored"}
                         </div>
                     )}
                   </div>
@@ -233,12 +234,12 @@ export function InterviewHistory() {
 
       {/* Details Dialog */}
       <Dialog open={!!selectedInterview} onOpenChange={(open) => !open && setSelectedInterview(null)}>
-        <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl border-lp-line bg-lp-card p-0 text-lp-fg sm:max-w-[800px]">
+        <DialogContent data-lenis-prevent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl border-lp-line bg-lp-card p-0 text-lp-fg sm:max-w-[800px]">
           <DialogHeader className="border-b border-lp-line py-4 pr-12 pl-4 text-left sm:pl-6">
             <DialogTitle>Interview feedback</DialogTitle>
           </DialogHeader>
           {selectedInterview && (
-             <div className="min-w-0 space-y-6 overflow-y-auto overscroll-contain p-4 md:p-6">
+             <div className="min-h-0 min-w-0 space-y-6 overflow-y-auto overscroll-contain p-4 md:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-lp-line pb-4">
                     <div>
                         <div className="flex flex-wrap items-center gap-2 mb-1">
@@ -271,7 +272,7 @@ export function InterviewHistory() {
                 ) : (
                   <div className="flex flex-col items-center gap-3 rounded-2xl border border-lp-line bg-lp-card-2 p-8 text-center">
                     <p className="font-display text-lg font-semibold tracking-[-0.02em]">
-                      {selectedInterview.scoringStatus === "insufficient" ? "This session was too short to score" : "This session hasn't been scored yet"}
+                      {selectedInterview.status === "checkpoint" ? "Autosaved transcript. Partial interviews can be scored ten minutes after the last save." : selectedInterview.scoringStatus === "insufficient" ? "This session was too short to score" : "This session hasn't been scored yet"}
                     </p>
                     {canRescore(selectedInterview) && (
                       <Button

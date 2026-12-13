@@ -220,7 +220,7 @@ export default function HistoryPage() {
 
                     snapshot.forEach((doc) => {
                         const data = doc.data();
-                        if (!sessionBelongsTo(data, member)) return;
+                        if (data.status === "checkpoint" || !sessionBelongsTo(data, member)) return;
                         interviewCount++;
                         const score = data.feedback?.overallScore || 0;
                         interviewScoreSum += score;

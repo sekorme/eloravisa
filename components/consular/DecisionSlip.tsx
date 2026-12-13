@@ -27,6 +27,7 @@ interface DecisionSlipProps {
     consulate: string;
     ticket: string;
     onRetry: () => void;
+    onSaveAgain: () => void;
 }
 
 function heading(decision: Decision, countryName: string, decidesOnTheSpot: boolean) {
@@ -36,7 +37,7 @@ function heading(decision: Decision, countryName: string, decidesOnTheSpot: bool
 }
 
 /** The outcome at the window, shown after the officer ends the interview (or the applicant hangs up). */
-export function DecisionSlip({ result, officer, countryName, consulate, ticket, onRetry }: DecisionSlipProps) {
+export function DecisionSlip({ result, officer, countryName, consulate, ticket, onRetry, onSaveAgain }: DecisionSlipProps) {
     const { decidesOnTheSpot } = countryStyle(countryName);
     const officerSaid = result.officerDecision;
     const scorerSaid = result.feedback && result.feedback.decision !== "undecided" ? result.feedback.decision : null;
@@ -105,7 +106,12 @@ export function DecisionSlip({ result, officer, countryName, consulate, ticket, 
                     )}
                     {result.scoring === "insufficient" && <p className="text-sm text-lp-muted">We saved your session, but there were no recorded answers to review.</p>}
                     {result.scoring === "saved" && <p className="text-sm text-lp-muted">Saved to your history. You can score it from there.</p>}
-                    {result.scoring === "failed" && <p className="text-sm text-lp-muted">We couldn&apos;t save this interview. Try again in a moment.</p>}
+                    {result.scoring === "failed" && (
+                        <div className="space-y-2 text-sm">
+                            <p>We couldn’t confirm the final save. Check your connection or look in your history for an autosaved transcript.</p>
+                            <button type="button" onClick={onSaveAgain} className="min-h-11 rounded-full bg-lp-navy px-4 font-semibold text-white">Retry saving</button>
+                        </div>
+                    )}
                 </div>
 
                 {result.scoring === "scored" && result.sessionId && result.feedback && (
@@ -116,12 +122,12 @@ export function DecisionSlip({ result, officer, countryName, consulate, ticket, 
                                 <ArrowRight className="size-4 shrink-0" />
                             </button>
                         </DialogTrigger>
-                        <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl border-lp-line bg-lp-card-2 p-0 text-lp-fg sm:max-w-3xl">
+                        <DialogContent data-lenis-prevent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl border-lp-line bg-lp-card-2 p-0 text-lp-fg sm:max-w-3xl">
                             <DialogHeader className="min-w-0 border-b border-lp-line bg-lp-card py-4 pr-12 pl-4 text-left sm:pl-6">
                                 <DialogTitle className="font-display text-xl">Interview coaching</DialogTitle>
                                 <DialogDescription className="text-lp-muted">{consulate} · {date} · {duration}</DialogDescription>
                             </DialogHeader>
-                            <div className="min-w-0 overflow-y-auto overscroll-contain p-3 sm:p-6">
+                            <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-3 sm:p-6">
                                 <SessionInsights sessionId={result.sessionId} feedback={result.feedback} transcript={result.transcript} />
                             </div>
                         </DialogContent>

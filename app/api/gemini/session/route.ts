@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
+import { activeMemberOf } from "@/lib/family";
 import { auth, db } from "@/firebase/admin";
 import { TOKEN_COSTS } from "@/lib/subscriptions";
 import { checkRateLimit } from "@/lib/ratelimit";
@@ -165,7 +166,10 @@ export async function POST(req: NextRequest) {
             ? await buildEloraInstruction(uid, "voice", userData)
             : consular?.systemInstruction;
 
-        return NextResponse.json({ token: authToken.name, systemInstruction, officer: consular?.officer });
+        return NextResponse.json({
+            token: authToken.name, systemInstruction, officer: consular?.officer,
+            checkpoint: consular ? { id: crypto.randomUUID(), uid, memberId: activeMemberOf(userData) } : undefined,
+        });
     } catch (err) {
         if (policy.chargeUpfront > 0) {
             await refundTokensAdmin(uid, policy.chargeUpfront).catch(() => {});

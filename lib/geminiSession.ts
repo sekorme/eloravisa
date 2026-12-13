@@ -1,6 +1,8 @@
 import { auth } from "@/firebase/client";
 import { OFFICER_VOICES, type Officer } from "@/lib/consularInterview";
 
+export type InterviewCheckpoint = { id: string; uid: string; memberId: string };
+
 export type GeminiSessionPurpose = "consular_interview" | "interview_dash" | "assistant_voice";
 
 // Exchanges the current user's Firebase ID token for a short-lived Gemini
@@ -14,7 +16,7 @@ export async function mintGeminiSessionToken(purpose: GeminiSessionPurpose): Pro
 // for purposes that have one (assistant_voice: Elora with the user's profile).
 export async function mintGeminiSession(
     purpose: GeminiSessionPurpose,
-): Promise<{ token: string; systemInstruction?: string; officer?: Officer }> {
+): Promise<{ token: string; systemInstruction?: string; officer?: Officer; checkpoint?: InterviewCheckpoint }> {
     if (!auth.currentUser) {
         throw new Error("You must be logged in to start a session.");
     }
@@ -34,6 +36,7 @@ export async function mintGeminiSession(
     return {
         token: data.token as string,
         systemInstruction: typeof data.systemInstruction === "string" ? data.systemInstruction : undefined,
+        checkpoint: data.checkpoint,
         officer: isOfficer(data.officer) ? data.officer : undefined,
     };
 }
