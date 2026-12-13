@@ -309,7 +309,7 @@ export default function App() {
                         <div className="lp-grid-dots pointer-events-none absolute inset-0 opacity-[0.12]" aria-hidden="true" />
 
                         {phase === "live" && (
-                            <OfficerWindow officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} getSpeech={getOfficerSpeech} compact={selfViewFull} />
+                            <OfficerWindow paused={paused} officer={officer} speaking={officerSpeaking} consulate={consulate} ticket={ticket} clock={clock} getSpeech={getOfficerSpeech} compact={selfViewFull} />
                         )}
 
                         {/* One video element throughout: the waiting-room preview fills the
