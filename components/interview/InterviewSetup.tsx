@@ -22,7 +22,7 @@ const countryList = countries
     .sort((a, b) => a.name.localeCompare(b.name));
 
 interface InterviewSetupProps {
-  onStart: (questions: string[], contextData: any) => void
+  onStart: (questions: string[], contextData: { name: string; country: string; destination: string; visaType: string; questionCount: number }) => void
 }
 
 // Question count for the shelved text Q&A flow (handleStart); the UI selector
@@ -32,7 +32,7 @@ const TEXT_QUESTION_COUNT = 5
 export function InterviewSetup({ onStart }: InterviewSetupProps) {
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
-  const [userData, setUserData] = useState<any>(null)
+  const [userData, setUserData] = useState<Awaited<ReturnType<typeof getCurrentUserDetails>>>(null)
   const [destination, setDestination] = useState("")
   const [visaType, setVisaType] = useState("")
   const router = useRouter()
@@ -114,8 +114,8 @@ export function InterviewSetup({ onStart }: InterviewSetupProps) {
         </p>
       </CardHeader>
       
-      <CardContent className="p-6 md:p-8 space-y-8">
-        <div className="grid gap-6 sm:grid-cols-2">
+      <CardContent className="@container min-w-0 space-y-8 p-4 sm:p-6 md:p-8">
+        <div className="grid gap-6 @min-[26rem]:grid-cols-2">
           <div className="space-y-3">
             <label className="ml-1 font-display text-[10px] font-medium uppercase tracking-[0.18em] text-lp-muted">Destination Country</label>
             <Select value={destination} onValueChange={setDestination}>
@@ -160,8 +160,9 @@ export function InterviewSetup({ onStart }: InterviewSetupProps) {
           </p>
         </div>
 
-        <Button 
-          className="group/btn h-16 w-full gap-3 rounded-full border-none bg-lp-navy font-display text-lg font-semibold tracking-[-0.02em] text-white transition-[background-color,box-shadow,transform] hover:bg-lp-navy-2 hover:shadow-[0_16px_40px_-12px_rgba(8,32,26,0.55)] motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0" 
+        <Button
+          type="button"
+          className="group/btn h-auto min-h-16 w-full min-w-0 flex-col gap-1 rounded-2xl border-none bg-lp-navy py-3 text-center font-display text-base leading-tight whitespace-normal @min-[24rem]:flex-row @min-[24rem]:gap-3 @min-[24rem]:rounded-full @min-[24rem]:text-lg font-semibold tracking-[-0.02em] text-white transition-[background-color,box-shadow,transform] hover:bg-lp-navy-2 hover:shadow-[0_16px_40px_-12px_rgba(8,32,26,0.55)] motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0"
           onClick={() => router.push("/dashboard/consular")}
           disabled={generating}
         >
@@ -173,8 +174,8 @@ export function InterviewSetup({ onStart }: InterviewSetupProps) {
               <>
                 <span>Begin Mock Interview</span>
                 {/* Same constant the session charges (app/api/gemini/session). */}
-                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-sm font-medium text-[#8FCDAF]">{TOKEN_COSTS.MOCK_INTERVIEW} tokens</span>
-                <ArrowRight className="text-[#8FCDAF] transition-transform group-hover/btn:translate-x-1" />
+                <span className="shrink-0 whitespace-nowrap rounded-full bg-white/10 px-2.5 py-0.5 text-sm font-medium text-[#8FCDAF]">{TOKEN_COSTS.MOCK_INTERVIEW} tokens</span>
+                <ArrowRight aria-hidden="true" className="hidden @min-[24rem]:block text-[#8FCDAF] transition-transform group-hover/btn:translate-x-1" />
               </>
           )}
         </Button>
