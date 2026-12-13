@@ -144,7 +144,7 @@ export function OfficerWindow({ officer, speaking, consulate, ticket, clock, get
         return (
             <>
                 {serving}
-                <div className={`absolute bottom-4 right-4 z-30 flex w-36 flex-col overflow-hidden rounded-2xl border bg-[#0f3329] shadow-[0_16px_40px_-12px_rgba(0,0,0,0.6)] transition-colors sm:w-52 ${speaking ? "border-[#8FCDAF]/70" : "border-white/20"}`}>
+                <div className={`absolute bottom-4 right-4 z-30 flex w-[clamp(132px,40cqw,208px)] flex-col overflow-hidden rounded-2xl border bg-[#0f3329] shadow-[0_16px_40px_-12px_rgba(0,0,0,0.6)] transition-colors ${speaking ? "border-[#8FCDAF]/70" : "border-white/20"}`}>
                     <div className="relative aspect-[4/3] overflow-hidden">
                         <OfficerFootage officer={officer} speaking={speaking} getSpeech={getSpeech} />
                         <div className="cr-glass pointer-events-none absolute inset-0" aria-hidden="true" />
@@ -177,13 +177,13 @@ export function OfficerWindow({ officer, speaking, consulate, ticket, clock, get
             {serving}
 
             {/* Booth: officer behind glass */}
-            <div className={`relative mx-auto mt-4 w-[min(86%,640px)] flex-1 overflow-hidden rounded-t-[1.75rem] border border-b-0 bg-[#0f3329] transition-colors ${speaking ? "border-[#8FCDAF]/60" : "border-white/15"}`}>
+            <div className={`relative mx-auto mt-4 w-[min(86%,640px,calc(160cqh_-_200px))] flex-1 overflow-hidden rounded-t-[1.75rem] border border-b-0 bg-[#0f3329] transition-colors ${speaking ? "border-[#8FCDAF]/60" : "border-white/15"}`}>
                 <OfficerFootage officer={officer} speaking={speaking} getSpeech={getSpeech} />
                 <div className="cr-glass pointer-events-none absolute inset-0" aria-hidden="true" />
             </div>
 
             {/* Counter */}
-            <div className="relative z-10 flex items-center justify-between gap-3 border-t border-white/15 bg-[#061813] px-5 py-3 text-white sm:px-8">
+            <div className="relative z-10 flex items-center justify-between gap-2 border-t border-white/15 bg-[#061813] px-3 py-3 text-white">
                 <div className="min-w-0">
                     <p className="truncate font-display text-sm font-semibold tracking-[-0.01em]">{officer?.name ?? "Officer"}</p>
                     <p className="truncate text-[11px] text-white/55">{consulate}</p>

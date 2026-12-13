@@ -52,7 +52,7 @@ const END_INTERVIEW: FunctionDeclaration = {
 };
 
 // Real window interviews are a few minutes. At TIME_UP the officer is told to
-// decide; at HARD_STOP the client hangs up regardless.
+// decide; at HARD_STOP stop streaming and drain queued speech.
 const TIME_UP_MS = 8 * 60 * 1000;
 const HARD_STOP_MS = 10 * 60 * 1000;
 // Frames sent to the officer: 1 a second, at most this wide. Enough to read a
@@ -85,11 +85,8 @@ export function useLiveAPI() {
     const videoIntervalRef = useRef<number | null>(null);
     const sessionRef = useRef<Session | null>(null);
     const audioSourcesRef = useRef<AudioBufferSourceNode[]>([]);
-    const transcriptTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    // Set right before we close the session ourselves, so onclose can tell a
-    // normal hangup (empty/synthetic close event, nothing to report) apart
-    // from the server or network dropping the connection unexpectedly.
-    const intentionalCloseRef = useRef(false);
+    // Invalidate callbacks from earlier sockets, including delayed close events.
+    const connectionId = useRef(0);
     const sessionLogRef = useRef<Map<string, SessionRecord['turns'][number]>>(new Map());
     const sessionTimesRef = useRef<{ startedAt: number | null; endedAt: number | null; endedBy: SessionRecord['endedBy'] }>({ startedAt: null, endedAt: null, endedBy: 'user' });
     const officerDecisionRef = useRef<OfficerDecision | null>(null);
@@ -145,7 +142,58 @@ export function useLiveAPI() {
     }, [])
     
     
+    const stopAllAudio = useCallback(() => {
+        audioSourcesRef.current.forEach(source => {
+            try {
+                source.stop();
+                source.disconnect();
+            } catch {
+                // Ignore if already stopped
+            }
+        });
+        audioSourcesRef.current = [];
+    }, []);
+
+    const disconnect = useCallback(() => {
+        connectionId.current++;
+        if (sessionTimesRef.current.startedAt && !sessionTimesRef.current.endedAt) {
+            sessionTimesRef.current.endedAt = Date.now();
+        }
+        setStatus("disconnected");
+        timersRef.current.forEach((t) => window.clearTimeout(t));
+        timersRef.current = [];
+        stopAllAudio();
+        if (sessionRef.current) {
+            sessionRef.current.close();
+            sessionRef.current = null;
+        }
+        if (processorRef.current) {
+            processorRef.current.disconnect();
+            processorRef.current = null;
+        }
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach((track) => track.stop());
+            streamRef.current = null;
+        }
+        if (audioCtxRef.current) {
+            audioCtxRef.current.close().catch(() => {});
+            audioCtxRef.current = null;
+        }
+        officerAnalyserRef.current = null;
+        if (videoIntervalRef.current) {
+            window.clearInterval(videoIntervalRef.current);
+            videoIntervalRef.current = null;
+        }
+        if (speakingIntervalRef.current) {
+            window.clearInterval(speakingIntervalRef.current);
+            speakingIntervalRef.current = null;
+        }
+        setOfficerSpeaking(false);
+    }, [stopAllAudio]);
+
     const connect = useCallback(async (videoElement: HTMLVideoElement, selectedCountry: Country) => {
+        const id = ++connectionId.current;
+        lastAudioAtRef.current = 0;
         setStatus("connecting");
         setTranscripts([]);
         setError(null);
@@ -167,6 +215,7 @@ export function useLiveAPI() {
             // reaches the browser. The server also builds the officer and
             // their instruction from the saved profile (lib/consularInterview.ts).
             const { token: ephemeralToken, systemInstruction, officer: sessionOfficer } = await mintGeminiSession("consular_interview");
+            if (id !== connectionId.current) return;
             if (!systemInstruction || !sessionOfficer) throw new Error("Failed to start session");
             setOfficer(sessionOfficer);
             const genAI = new GoogleGenAI({ apiKey: ephemeralToken, httpOptions: { apiVersion: "v1alpha" } });
@@ -204,6 +253,10 @@ export function useLiveAPI() {
                     throw new Error("Could not access microphone or camera. Please ensure permissions are granted.");
                 }
             }
+            if (id !== connectionId.current) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
             streamRef.current = stream;
 
             // Bind video to video element (only if we have video tracks)
@@ -218,27 +271,28 @@ export function useLiveAPI() {
             let userMessageId = Math.random().toString(36).substring(7);
             let currentAiText = "";
             let currentUserText = "";
-            // Hangs up once the officer has stopped talking (no new audio for
-            // a moment and the playback queue has drained), or after 15s.
-            // Waits at least 3s in case the officer calls the tool before
-            // speaking the decision.
             let ending = false;
-            let timeUpSent = false;
+            let turnFinished = false;
+            let draining = false;
             const endWhenQuiet = () => {
                 if (ending) return;
                 ending = true;
-                const earliest = Date.now() + 3_000;
-                const giveUpAt = Date.now() + 15_000;
+                const started = Date.now();
                 const check = () => {
-                    if (sessionRef.current !== session) return;
+                    if (id !== connectionId.current) return;
                     const ctx = audioCtxRef.current;
-                    const playing = !!ctx && nextStartTimeRef.current > ctx.currentTime;
+                    const playing = ctx?.state === "running" && nextStartTimeRef.current > ctx.currentTime;
                     const now = Date.now();
-                    if (now < giveUpAt && (now < earliest || playing || now - lastAudioAtRef.current < 1500)) {
-                        timersRef.current.push(window.setTimeout(check, 300));
+                    // Tool calls can precede the final audio. Give a missing turn
+                    // marker a grace period, but never truncate queued playback.
+                    const waiting = !draining && (now - started < 3000 ||
+                        (!turnFinished && now - started < 15000) ||
+                        now - lastAudioAtRef.current < 1500);
+                    if (waiting || playing) {
+                        timersRef.current.push(window.setTimeout(check, 200));
                         return;
                     }
-                    sessionTimesRef.current.endedBy = 'completed';
+                    if (sessionTimesRef.current.endedBy !== "dropped") sessionTimesRef.current.endedBy = "completed";
                     disconnect();
                 };
                 check();
@@ -260,13 +314,14 @@ export function useLiveAPI() {
                 } catch (sendErr) {
                     console.warn("Failed to answer tool call:", sendErr);
                 }
-                if (calls.some((call) => call.name === "end_interview")) endWhenQuiet();
+                if (officerDecisionRef.current) endWhenQuiet();
             };
 
             // 3. Connect to Gemini Live
             const session = await genAI.live.connect({
                 model: "gemini-3.1-flash-live-preview",
                 config: {
+                    contextWindowCompression: { slidingWindow: {} },
                     responseModalities: [Modality.AUDIO],
                     speechConfig: {
                         voiceConfig: { prebuiltVoiceConfig: { voiceName: sessionOfficer.voice } },
@@ -278,6 +333,8 @@ export function useLiveAPI() {
                 },
                 callbacks: {
                     onmessage: (message: LiveServerMessage) => {
+                        if (id !== connectionId.current || draining) return;
+                        if (message.serverContent?.modelTurn || message.serverContent?.outputTranscription) turnFinished = false;
                         if (message.toolCall) handleToolCall(message.toolCall);
                         if (message.serverContent?.modelTurn?.parts) {
                             const parts = message.serverContent.modelTurn.parts;
@@ -312,48 +369,29 @@ export function useLiveAPI() {
                             aiMessageId = Math.random().toString(36).substring(7);
                             currentAiText = "";
                         }
-                        if (message.serverContent?.turnComplete) {
-                            setTranscripts(prev => {
-                                const existingId = prev.findIndex(t => t.id === aiMessageId);
-                                if (existingId >= 0) {
-                                    const next = [...prev];
-                                    next[existingId] = {
-                                        ...next[existingId],
-                                        isFinal: true,
-                                        expiresAt: Date.now() + 5000
-                                    };
-                                    return next;
-                                }
-                                return prev;
-                            });
-                            // Fallback for when the officer decides without
-                            // calling end_interview, or ignores the time-up cue.
-                            if (soundsLikeDecision(currentAiText) || timeUpSent) endWhenQuiet();
-                            aiMessageId = Math.random().toString(36).substring(7);
-                            currentAiText = "";
-                        }
                         if (message.serverContent?.inputTranscription) {
                             const tx = message.serverContent.inputTranscription;
                             if (tx.text) {
                                 currentUserText = (currentUserText + " " + tx.text).trim();
                                 logTurn(userMessageId, 'user', currentUserText);
+                                const turnId = userMessageId, text = currentUserText;
                                 setTranscripts(prev => {
-                                    const existingId = prev.findIndex(t => t.id === userMessageId);
+                                    const existingId = prev.findIndex(t => t.id === turnId);
                                     if (existingId >= 0) {
                                         const next = [...prev];
                                         // Use accumulated text
                                         next[existingId] = {
                                             ...next[existingId],
-                                            text: currentUserText,
+                                            text,
                                             isFinal: !!tx.finished,
                                             expiresAt: tx.finished ? Date.now() + 5000 : undefined
                                         };
                                         return next;
                                     } else {
                                         return [...prev, {
-                                            id: userMessageId,
+                                            id: turnId,
                                             role: 'user',
-                                            text: currentUserText,
+                                            text,
                                             isFinal: !!tx.finished,
                                             timestamp: Date.now(),
                                             expiresAt: tx.finished ? Date.now() + 5000 : undefined
@@ -373,35 +411,52 @@ export function useLiveAPI() {
                                 // We accumulate it to get the full transcript for this turn.
                                 currentAiText = (currentAiText + " " + tx.text).trim();
                                 logTurn(aiMessageId, 'ai', currentAiText);
+                                const turnId = aiMessageId, text = currentAiText;
                                 setTranscripts(prev => {
-                                    const existingId = prev.findIndex(t => t.id === aiMessageId);
+                                    const existingId = prev.findIndex(t => t.id === turnId);
                                     if (existingId >= 0) {
                                         const next = [...prev];
                                         next[existingId] = {
                                             ...next[existingId],
-                                            text: currentAiText,
+                                            text,
                                             isFinal: !!tx.finished,
                                             expiresAt: tx.finished ? Date.now() + 5000 : undefined
                                         };
                                         return next;
                                     } else {
                                         return [...prev, {
-                                            id: aiMessageId,
+                                            id: turnId,
                                             role: 'ai',
-                                            text: currentAiText,
+                                            text,
                                             isFinal: !!tx.finished,
                                             timestamp: Date.now(),
                                             expiresAt: tx.finished ? Date.now() + 5000 : undefined
                                         }];
                                     }
                                 });
-                                if (tx.finished) {
-                                    // We don't necessarily reset aiMessageId here because turnComplete will do it,
-                                    // but if it's finished and turnComplete didn't fire yet, it's safer.
-                                    // Actually, if we reset it here, then turnComplete might find nothing.
-                                    // Let's keep it consistent with turnComplete.
-                                }
                             }
+                        }
+                        if (message.serverContent?.turnComplete) {
+                            turnFinished = true;
+                            const finishedId = aiMessageId;
+                            setTranscripts(prev => {
+                                const existingId = prev.findIndex(t => t.id === finishedId);
+                                if (existingId >= 0) {
+                                    const next = [...prev];
+                                    next[existingId] = {
+                                        ...next[existingId],
+                                        isFinal: true,
+                                        expiresAt: Date.now() + 5000
+                                    };
+                                    return next;
+                                }
+                                return prev;
+                            });
+                            // Fallback for when the officer decides without
+                            // calling end_interview. Process final transcript chunks first.
+                            if (soundsLikeDecision(currentAiText)) endWhenQuiet();
+                            aiMessageId = Math.random().toString(36).substring(7);
+                            currentAiText = "";
                         }
                     },
                     // console.warn, not console.error, in these callbacks:
@@ -411,23 +466,22 @@ export function useLiveAPI() {
                         console.warn("Gemini Live Error:", error?.message || error);
                     },
                     onclose: (e) => {
-                        const wasIntentional = intentionalCloseRef.current;
-                        intentionalCloseRef.current = false;
-
-                        // A close we triggered ourselves (hanging up) doesn't
-                        // come with a real CloseEvent — nothing to report.
-                        if (!wasIntentional) {
-                            sessionTimesRef.current.endedBy = 'dropped';
-                            console.warn("Gemini Live socket closed:", { code: e?.code, reason: e?.reason, wasClean: e?.wasClean });
-                            if (!e || e.code !== 1000) {
-                                setError(e?.reason || `Connection closed unexpectedly${e?.code ? ` (code ${e.code})` : ""}.`);
-                            }
+                        if (id !== connectionId.current) return;
+                        draining = true;
+                        if (!ending && !soundsLikeDecision(currentAiText)) {
+                            sessionTimesRef.current.endedBy = "dropped";
+                            setError(e?.reason || "The interview connection closed unexpectedly.");
                         }
-                        disconnect();
+                        sessionRef.current = null;
+                        endWhenQuiet();
                     }
                 }
             });
 
+            if (id !== connectionId.current) {
+                session.close();
+                return;
+            }
             sessionRef.current = session;
             sessionTimesRef.current.startedAt = Date.now();
             setStatus("connected");
@@ -456,7 +510,7 @@ export function useLiveAPI() {
                 // socket closes; the interval/processor callbacks can still be
                 // mid-flight after that, so check the ref (not the closed-over
                 // `session`) to avoid sending on an already-closed socket.
-                if (sessionRef.current !== session) return;
+                if (draining || sessionRef.current !== session) return;
                 const inputData = e.inputBuffer.getChannelData(0);
                 const base64 = pcmToBase64(inputData);
                 try {
@@ -476,7 +530,7 @@ export function useLiveAPI() {
             const canvas = document.createElement("canvas");
             const ctx = canvas.getContext("2d");
             videoIntervalRef.current = window.setInterval(() => {
-                if (sessionRef.current !== session) return;
+                if (draining || sessionRef.current !== session) return;
                 if (videoElement.readyState >= 2 && ctx && videoElement.videoWidth) {
                     const scale = Math.min(1, VIDEO_MAX_WIDTH / videoElement.videoWidth);
                     canvas.width = Math.round(videoElement.videoWidth * scale);
@@ -501,72 +555,24 @@ export function useLiveAPI() {
             }
             timersRef.current.push(
                 window.setTimeout(() => {
-                    if (sessionRef.current !== session) return;
-                    timeUpSent = true;
+                    if (draining || sessionRef.current !== session) return;
+                    if (ending) return;
                     try { session.sendRealtimeInput({ text: TIME_UP_CUE }); } catch { /* closed */ }
                 }, TIME_UP_MS),
                 window.setTimeout(() => {
-                    if (sessionRef.current !== session) return;
-                    sessionTimesRef.current.endedBy = 'completed';
-                    disconnect();
+                    if (draining || sessionRef.current !== session) return;
+                    draining = true;
+                    endWhenQuiet();
                 }, HARD_STOP_MS),
             );
 
         } catch (err) {
+            if (id !== connectionId.current) return;
             console.warn("Failed to start live session:", err);
             setError((err instanceof Error && err.message) || "An unknown error occurred");
             disconnect();
         }
-    }, []);
-
-    const stopAllAudio = useCallback(() => {
-        audioSourcesRef.current.forEach(source => {
-            try {
-                source.stop();
-                source.disconnect();
-            } catch (e) {
-                // Ignore if already stopped
-            }
-        });
-        audioSourcesRef.current = [];
-    }, []);
-
-    const disconnect = useCallback(() => {
-        if (sessionTimesRef.current.startedAt && !sessionTimesRef.current.endedAt) {
-            sessionTimesRef.current.endedAt = Date.now();
-        }
-        setStatus("disconnected");
-        timersRef.current.forEach((t) => window.clearTimeout(t));
-        timersRef.current = [];
-        stopAllAudio();
-        if (sessionRef.current) {
-            intentionalCloseRef.current = true;
-            sessionRef.current.close();
-            sessionRef.current = null;
-        }
-        if (processorRef.current) {
-            processorRef.current.disconnect();
-            processorRef.current = null;
-        }
-        if (streamRef.current) {
-            streamRef.current.getTracks().forEach((track) => track.stop());
-            streamRef.current = null;
-        }
-        if (audioCtxRef.current) {
-            audioCtxRef.current.close().catch(() => {});
-            audioCtxRef.current = null;
-        }
-        officerAnalyserRef.current = null;
-        if (videoIntervalRef.current) {
-            window.clearInterval(videoIntervalRef.current);
-            videoIntervalRef.current = null;
-        }
-        if (speakingIntervalRef.current) {
-            window.clearInterval(speakingIntervalRef.current);
-            speakingIntervalRef.current = null;
-        }
-        setOfficerSpeaking(false);
-    }, []);
+    }, [disconnect, stopAllAudio]);
 
     const getOfficerSpeech = useCallback(() => {
         const analyser = officerAnalyserRef.current;

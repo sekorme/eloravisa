@@ -135,6 +135,10 @@ describe("soundsLikeDecision", () => {
 
   it.each([
     "Have you ever been refused a visa?",
+    "Your previous refusal was under section 214(b). Tell me what changed.",
+    "Why do you think you don't qualify?",
+    "If your visa is approved, when will you travel?",
+    "You mentioned the officer did recommend refusal.",
     "Was your I-20 approved by the school?",
     "Good morning. Passport, please.",
     "Who is paying for your studies?",

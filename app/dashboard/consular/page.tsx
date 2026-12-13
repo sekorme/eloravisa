@@ -207,10 +207,10 @@ export default function App() {
     // On large screens the page is exactly the viewport under the 72px navbar, so the
     // video and transcript share a fixed height and the transcript scrolls inside its box.
     return (
-        <div className="flex min-h-screen flex-col bg-lp-page py-4 text-lp-fg lg:h-[calc(100dvh-72px)] lg:min-h-0">
+        <div className="cr-room flex min-w-0 flex-col bg-lp-page py-4 text-lp-fg" data-phase={phase}>
             <SystemErrorModal error={error} onClose={() => setError(null)} />
 
-            <header className="mx-auto mb-4 flex h-auto w-full max-w-[1600px] shrink-0 flex-col items-center justify-between gap-4 px-4 sm:flex-row md:px-8">
+            <header className="cr-heading mx-auto mb-4 flex h-auto w-full max-w-[1600px] shrink-0 flex-wrap items-center justify-between gap-2 px-4 md:px-8">
                 <div className="flex items-center gap-3">
                     <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-lp-navy text-[#8FCDAF]">
                         <Globe className="h-5 w-5 animate-[spin_10s_linear_infinite]" />
@@ -229,7 +229,7 @@ export default function App() {
                 )}
 
 
-                <div className="flex shrink-0 items-center gap-2 self-end sm:gap-4 sm:self-center">
+                <div className="flex shrink-0 items-center gap-2 sm:gap-4">
                     {status === 'connected' ? (
                         <span className="flex items-center gap-2 rounded-full bg-lp-navy px-3.5 py-1.5 font-display text-[10px] font-medium uppercase tracking-[0.16em] text-white sm:text-[11px]">
                 <span className="h-2 w-2 rounded-full bg-[#8FCDAF] animate-pulse" />
@@ -252,11 +252,11 @@ export default function App() {
                 </div>
             </header>
 
-            <main className="mx-auto grid min-h-0 w-full max-w-[1600px] flex-1 grid-cols-1 gap-6 px-4 pb-4 md:px-8 lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[2fr_1fr] xl:grid-cols-[2.5fr_1fr]">
+            <main className="cr-layout mx-auto grid w-full max-w-[1600px] gap-4 px-3 pb-4 sm:px-5">
 
                 {/* Left Col - Video and Controls */}
-                <section className="flex h-full min-h-0 flex-col gap-4 md:gap-6">
-                    <div className={`relative flex min-h-[360px] flex-1 flex-col overflow-hidden rounded-[2rem] bg-lp-navy text-white transition-all duration-700 lp-shadow ${status === 'connected' ? 'ring-2 ring-[#5DBF95]/60' : ''}`}>
+                <section className="cr-session flex min-w-0 flex-col gap-3">
+                    <div className={`cr-stage relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[2rem] bg-lp-navy text-white transition-colors duration-700 lp-shadow ${status === 'connected' ? 'ring-2 ring-[#5DBF95]/60' : ''}`}>
                         <div className="lp-grid-dots pointer-events-none absolute inset-0 opacity-[0.12]" aria-hidden="true" />
 
                         {phase === "live" && (
@@ -326,7 +326,7 @@ export default function App() {
                         )}
                     </div>
 
-                    <div className="flex shrink-0 items-center justify-center gap-4 py-2 sm:py-3">
+                    <div className="cr-controls flex shrink-0 items-center justify-center empty:hidden">
                         {phase === 'result' ? null : status === 'disconnected' ? (
                             <button
                                 onClick={handleStart}
@@ -353,9 +353,9 @@ export default function App() {
                 </section>
 
                 {/* Right Col - Info and Status */}
-                <section className="flex h-full min-h-0 flex-col gap-6 overflow-y-auto pr-1 lg:overflow-hidden">
+                <section className="cr-details flex min-w-0 flex-col gap-4">
 
-                    <div className="hidden shrink-0 p-6 lg:block rounded-[1.5rem] border border-lp-line bg-lp-card text-lp-fg lp-shadow">
+                    <div className="cr-info shrink-0 p-5 rounded-[1.5rem] border border-lp-line bg-lp-card text-lp-fg lp-shadow">
                         <div className="mb-5 flex items-center justify-between">
                             <h3 className="font-display text-[10px] font-medium uppercase tracking-[0.18em] text-lp-muted">Destination</h3>
                         </div>
@@ -400,7 +400,7 @@ export default function App() {
                         </ol>
                     </div>
 
-                    <div className="hidden min-h-[120px] shrink-0 flex-1 flex-col justify-center p-6 lg:flex lg:min-h-[150px] rounded-[1.5rem] border border-lp-line bg-lp-card text-lp-fg lp-shadow">
+                    <div className="cr-info min-h-[160px] shrink-0 flex-col justify-center p-5 rounded-[1.5rem] border border-lp-line bg-lp-card text-lp-fg lp-shadow">
                         <div className="mb-4 flex items-center justify-between">
                             <h3 className="font-display text-[10px] font-medium uppercase tracking-[0.18em] text-lp-muted">Live Intelligence</h3>
                             <Sparkles className="h-3.5 w-3.5 text-lp-azure" />
@@ -437,7 +437,7 @@ export default function App() {
                     </div>
 
                     {/* Transcript Block */}
-                    <div className="flex min-h-[300px] flex-1 flex-col overflow-hidden p-6 lg:min-h-0 rounded-[1.5rem] border border-lp-line bg-lp-card text-lp-fg lp-shadow">
+                    <div className="cr-log flex min-h-[280px] flex-col overflow-hidden p-4 sm:p-5 rounded-[1.5rem] border border-lp-line bg-lp-card text-lp-fg lp-shadow">
                         <div className="mb-4 flex shrink-0 items-center justify-between">
                             <h3 className="font-display text-[10px] font-medium uppercase tracking-[0.18em] text-lp-muted">Session Log</h3>
                             <div className="flex items-center gap-2">
@@ -464,7 +464,7 @@ export default function App() {
                                                 <><BotMessageSquare className="h-3 w-3 text-lp-azure" /> <span className="text-lp-azure">{officerLabel}</span></>
                                             )}
                                         </div>
-                                        <div className={`max-w-[95%] rounded-2xl px-4 py-3 text-sm leading-relaxed transition-all duration-300 sm:max-w-[92%] ${
+                                        <div className={`max-w-[95%] [overflow-wrap:anywhere] rounded-2xl px-4 py-3 text-sm leading-relaxed transition-all duration-300 sm:max-w-[92%] ${
                                             t.role === 'user'
                                                 ? 'rounded-tr-md bg-lp-navy text-white'
                                                 : 'rounded-tl-md border border-lp-line bg-lp-card-2 text-lp-fg'

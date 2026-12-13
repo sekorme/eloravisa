@@ -36,3 +36,43 @@
   .cr-stamp { animation: none; transform: rotate(-8deg); }
   .cr-slip { animation: none; }
 }
+
+/* The dashboard sidebar can leave a tablet-sized room on a wide display. */
+.cr-room {
+  container: room / inline-size;
+  --session-height: clamp(460px, calc(100dvh - 200px), 980px);
+}
+.cr-layout { grid-template-columns: minmax(0, 1fr); }
+.cr-session { height: var(--session-height); }
+.cr-stage { container: stage / size; }
+.cr-log { height: clamp(280px, 42dvh, 520px); }
+.cr-info { display: none; }
+
+@container stage (min-width: 560px) {
+  .cr-devices {
+    grid-template-columns: 1fr 1.4fr auto;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem;
+  }
+}
+@container room (min-width: 900px) {
+  .cr-layout { grid-template-columns: minmax(0, 1fr) clamp(310px, 30%, 420px); }
+  .cr-details { height: var(--session-height); overflow-y: auto; }
+  .cr-info { display: block; }
+  .cr-log { flex: 1 0 320px; }
+  .cr-room[data-phase="live"] .cr-info { display: none; }
+  .cr-room[data-phase="live"] .cr-log { flex-basis: 100%; }
+  .cr-room[data-phase="result"] .cr-log { order: -1; }
+}
+@container room (max-width: 420px) {
+  .cr-heading p { display: none; }
+  .cr-heading { padding-inline: .75rem; }
+  .cr-controls button { padding-right: 1rem; gap: .5rem; }
+}
+@media (max-height: 600px) {
+  .cr-room[data-phase="live"] { --session-height: max(334px, calc(100dvh - 16px)); }
+  .cr-room[data-phase="live"] .cr-heading { display: none; }
+  .cr-controls button { height: 48px; }
+  .cr-controls button > span { width: 36px; height: 36px; }
+}

@@ -30,9 +30,9 @@ function StatusIcon({ state, okWhen = true }: { state: CheckState; okWhen?: bool
 export function WaitingRoom({ ticket, consulate, camera, mic, heard, meterRef, onCheck, ambience, onAmbienceChange }: WaitingRoomProps) {
     const checked = camera !== "idle" || mic !== "idle";
     return (
-        <div className="absolute inset-0 flex flex-col justify-between p-4 sm:p-6">
+        <div className="absolute inset-0 flex flex-col justify-between gap-4 overflow-y-auto p-4 sm:p-6">
             <div className="flex items-start justify-between gap-3">
-                <div className="rounded-2xl border border-white/15 bg-lp-navy/75 px-4 py-3 backdrop-blur">
+                <div className="min-w-0 rounded-2xl border border-white/15 bg-lp-navy/75 px-4 py-3 backdrop-blur">
                     <p className="font-display text-[10px] font-medium uppercase tracking-[0.18em] text-white/60">Waiting room · Your number</p>
                     <p className="font-display text-3xl font-semibold tabular-nums tracking-[-0.02em] text-white">{ticket || "…"}</p>
                     <p className="mt-0.5 max-w-[240px] truncate text-[11px] text-white/55">{consulate}</p>
@@ -53,7 +53,7 @@ export function WaitingRoom({ ticket, consulate, camera, mic, heard, meterRef, o
                 </div>
             )}
 
-            <div className="grid gap-2 rounded-2xl border border-white/15 bg-lp-navy/75 p-3 text-white backdrop-blur sm:grid-cols-[1fr_1.4fr_auto] sm:items-center sm:gap-4 sm:p-4">
+            <div className="grid gap-2 rounded-2xl border border-white/15 bg-lp-navy/75 p-3 text-white backdrop-blur cr-devices">
                 <div className="flex items-center gap-2 text-xs">
                     <Camera className="h-4 w-4 text-white/60" />
                     <span className="flex-1">{camera === "failed" ? "No camera: audio only" : "Camera"}</span>

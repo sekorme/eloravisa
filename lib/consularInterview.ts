@@ -222,12 +222,12 @@ ${LANGUAGE_FAIRNESS}`
 // phrases the instruction gives them). Deliberately narrow: questions like
 // "Have you ever been refused?" or "Was your I-20 approved?" must not match.
 const DECISION_PATTERNS = [
-  /\b(?:do not|don'?t) qualify\b/i,
-  /\b214\s*\(?b\)?/i,
-  /\byour (?:visa|application) (?:is|has been) (?:approved|refused)\b/i,
-  /\brecommend(?:ing)? (?:your application )?(?:for )?(?:approval|refusal)\b/i,
+  /(?:^|[.!]\s*|sorry,?\s+)you (?:do not|don't) qualify under section 214\s*\(?b\)?/i,
+  /(?:^|[.!]\s*|inform you that\s+)your (?:visa|application) (?:is|has been) (?:approved|refused)\b/i,
+  /\b(?:i(?:'ll| will| am|'m)|and will) (?:be )?recommend(?:ing)? (?:your application )?(?:for )?(?:approval|refusal)\b/i,
 ]
 
 export function soundsLikeDecision(officerTurn: string): boolean {
-  return DECISION_PATTERNS.some((p) => p.test(officerTurn))
+  const text = officerTurn.trim().replaceAll("’", "'")
+  return !text.includes("?") && DECISION_PATTERNS.some((p) => p.test(text))
 }
