@@ -6,7 +6,7 @@ import { auth } from "@/firebase/client"
 import { reviewInterviewAnswer } from "@/action/interviewSessions"
 import { MAX_REVISION_LENGTH, practiceOrder, type RevisionReview, type SessionQuestion } from "@/lib/interviewCoaching"
 
-function PracticeForm({ sessionId, index, rating }: { sessionId: string; index: number; rating: number }) {
+export function PracticeForm({ sessionId, index, rating }: { sessionId: string; index: number; rating: number }) {
   const [draft, setDraft] = useState("")
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")

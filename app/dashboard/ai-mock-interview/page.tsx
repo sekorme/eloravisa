@@ -166,7 +166,7 @@ export default function MockVisaInterviewPage() {
                         <div className="flex flex-col gap-2 px-1 setup-item">
                             <span className="font-display text-[10px] font-medium uppercase tracking-[0.18em] text-lp-azure">Interview practice</span>
                             <h1 className="font-display text-3xl font-semibold tracking-[-0.045em] md:text-4xl">AI Mock Interview</h1>
-                            <p className="text-lp-muted">Practice your interview skills with our intelligent AI mentor.</p>
+                            <p className="text-lp-muted">Practice your answers or <a className="font-semibold text-lp-azure underline underline-offset-4" href="#history">view interview readiness</a>.</p>
                         </div>
 
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

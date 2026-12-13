@@ -23,14 +23,16 @@ import {
 import { SessionInsights, DecisionBadge, type SessionFeedbackV2, type SessionTurn } from "./SessionInsights"
 import { rescoreInterviewSession } from "@/action/interviewSessions"
 import { auth, db } from '@/firebase/client'
-import { collection, onSnapshot, query, orderBy, deleteDoc, doc, getDoc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, deleteDoc, doc } from 'firebase/firestore'
 import { onAuthStateChanged } from "firebase/auth"
 import { format } from "date-fns"
 import { Button } from "@/components/ui/button"
 import { toast } from "sonner"
+import { InterviewReadiness } from "./InterviewReadiness"
 import { activeMemberOf, sessionBelongsTo } from "@/lib/family"
 
 interface InterviewRecord {
+  memberId?: string
   id: string
   date: string
   destination?: string
@@ -50,38 +52,54 @@ export function InterviewHistory() {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [rescoringId, setRescoringId] = useState<string | null>(null)
 
+  const [loadFailed, setLoadFailed] = useState(false)
   useEffect(() => {
-    // onAuthStateChanged ignores the callback's return value — clean up by hand.
-    let unsubscribeSnapshot: (() => void) | undefined
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
-      unsubscribeSnapshot?.()
-      unsubscribeSnapshot = undefined
-      if (user) {
-        const q = query(collection(db, 'users', user.uid, 'interview_sessions'), orderBy('date', 'desc'))
-        unsubscribeSnapshot = onSnapshot(q, async (snapshot) => {
-          // Family accounts: only the active applicant's interviews.
-          const member = activeMemberOf((await getDoc(doc(db, 'users', user.uid))).data())
-          const data: InterviewRecord[] = snapshot.docs
-            .filter(d => sessionBelongsTo(d.data(), member))
-            .map(d => ({
-              id: d.id,
-              ...d.data()
-            } as InterviewRecord))
-          setHistory(data)
-          // Keep an open details dialog in sync (e.g. after a re-score).
-          setSelectedInterview(prev => prev ? data.find(d => d.id === prev.id) ?? null : prev)
-          setLoading(false)
-        })
-      } else {
-        setHistory([])
+    let stop: (() => void) | undefined
+    const unsubscribeAuth = onAuthStateChanged(auth, user => {
+      stop?.()
+      setHistory([])
+      setSelectedInterview(null)
+      setDeleteId(null)
+      setLoading(!!user)
+      setLoadFailed(false)
+      if (!user) return
+
+      // Refilter immediately on profile switches even if no session changed.
+      let member: string | undefined
+      let sessions: InterviewRecord[] | undefined
+      function refresh() {
+        if (!member || !sessions) return
+        const active = member
+        const data = sessions.filter(session => sessionBelongsTo(session, active))
+        setHistory(data)
+        setSelectedInterview(prev => prev ? data.find(d => d.id === prev.id) ?? null : null)
         setLoading(false)
       }
+      function fail() {
+        stop?.()
+        setHistory([])
+        setSelectedInterview(null)
+        setDeleteId(null)
+        setLoadFailed(true)
+        setLoading(false)
+      }
+      const profile = doc(db, "users", user.uid)
+      const stopProfile = onSnapshot(profile, snapshot => {
+        if (!snapshot.exists()) return fail()
+        const next = activeMemberOf(snapshot.data())
+        if (next === member) return
+        member = next
+        setDeleteId(null)
+        refresh()
+      }, fail)
+      const q = query(collection(profile, "interview_sessions"), orderBy("date", "desc"))
+      const stopSessions = onSnapshot(q, snapshot => {
+        sessions = snapshot.docs.map(d => ({ ...d.data(), id: d.id } as InterviewRecord))
+        refresh()
+      }, fail)
+      stop = () => { stopProfile(); stopSessions() }
     })
-
-    return () => {
-      unsubscribeSnapshot?.()
-      unsubscribeAuth()
-    }
+    return () => { stop?.(); unsubscribeAuth() }
   }, [])
 
   // Sessions whose AI scoring failed (or older ones saved without feedback)
@@ -129,8 +147,11 @@ export function InterviewHistory() {
     }
   }
 
+  if (loadFailed) return <p role="alert">Couldn’t load interview history. Refresh the page to try again.</p>
+
   return (
     <div className="space-y-4 mt-12">
+      {!loading && <InterviewReadiness sessions={history} onReview={setSelectedInterview} />}
       <div className="flex items-center justify-between px-1">
         <h2 className="font-display text-2xl font-semibold tracking-[-0.04em] text-lp-fg">Past Sessions</h2>
         <Badge variant="secondary" className="font-bold">History</Badge>
